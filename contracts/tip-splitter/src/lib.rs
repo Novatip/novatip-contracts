@@ -144,7 +144,7 @@ const INSTANCE_TTL_THRESHOLD: u32 = JAR_TTL_THRESHOLD;
 ///
 /// This is a per-contract number for client feature detection. It complements
 /// the per-event schema version proposed in #83 rather than replacing it.
-const INTERFACE_VERSION: u32 = 14;
+const INTERFACE_VERSION: u32 = 15;
 
 /// Storage schema this build expects. Bump it together with a new step in
 /// `migrate` whenever stored state needs transforming after an upgrade (#325).
@@ -184,13 +184,14 @@ struct TipParams<'a> {
 #[derive(Clone)]
 pub struct Jar {
     pub owner: Address,
-    pub splits: Vec<CompactSplit>,
+    pub splits: Vec<Split>,
     pub locked: bool,
     pub paused: bool,
 }
 
-/// Storage-facing aliases make the compact persisted jar representation explicit.
-pub type CompactSplit = Split;
+/// The stored form of a jar. Kept as an alias of `Jar`: a Rust type alias
+/// does not appear in the contract spec, whereas an aliased field type does,
+/// and a spec that names an undefined `CompactSplit` breaks generated bindings.
 pub type JarRecord = Jar;
 
 #[contracttype]
@@ -266,10 +267,6 @@ pub enum DataKey {
     /// Optional minimum tip amount for a jar keyed by its public slug.
     MinTip(String),
     /// A recipient's undeliverable share, held by the contract until they can
-    /// receive it again (see #171). Keyed by the recipient address; value is
-    /// the amount owed them in the jar token.
-    Held(Address),
-    /// Immutable internal id of the jar currently under a slug (#225). Assigned
     /// receive it again (see #171). Keyed by the recipient address and the
     /// token the share was paid in (#219); value is the amount owed them in
     /// that token.
@@ -414,12 +411,10 @@ pub enum Error {
     /// `tip_in_token` was called with a non-default token for a jar that
     /// accepts only the default token (#313). Appended, never renumbered.
     NonDefaultToken = 43,
-    NotAuthorized = 44,
-    /// The allowlist or constructor was given an address that is not a SAC.
-    InvalidToken = 44,
-    NotAuthorized = 40,
     /// `cancel_recurring` was called by neither the supporter nor the jar
-    /// owner (#324). Appended after 43; it previously collided with 40.
+    /// owner (#324), or `cancel_recipient_removal` by neither the named
+    /// recipient nor the jar's owner. Numbered 44 because it first collided
+    /// with `TooManyAllowedTokens` (40).
     NotAuthorized = 44,
     /// `transfer_jar_ownership` named the jar's current owner as the new owner,
     /// a no-op handoff. Appended, never renumbered.
@@ -433,6 +428,9 @@ pub enum Error {
     /// `collect_recurring` found that the slug the schedule was created for now
     /// names a different jar (deleted and re-created, #222).
     JarChanged = 48,
+    /// The allowlist or constructor was given an address that is not a
+    /// Stellar Asset Contract. Appended, never renumbered.
+    InvalidToken = 49,
 }
 
 #[contractclient(name = "TipHookClient")]
@@ -735,11 +733,7 @@ impl TipSplitter {
         }
         let args: Vec<Val> = Vec::new(env);
         if env
-            .try_invoke_contract::<u32, soroban_sdk::Error>(
-                token,
-                &symbol_short!("decimals"),
-                args,
-            )
+            .try_invoke_contract::<u32, soroban_sdk::Error>(token, &symbol_short!("decimals"), args)
             .is_err()
         {
             panic_with_error!(env, Error::InvalidToken);
@@ -868,8 +862,8 @@ impl TipSplitter {
                 paused: false,
             },
         );
-        Self::assign_jar_uid(&env, &jar_id);
-
+        // One immutable uid per jar, used to bind recurring schedules (#222)
+        // and supporter totals (#225) to this jar rather than to its slug.
         Self::assign_jar_uid(&env, &jar_id);
 
         // Issue #91: extend instance TTL on jar creation so the contract stays
@@ -2016,7 +2010,9 @@ impl TipSplitter {
                     send(&contract_addr, &fee);
                     let held_key = DataKey::Held(payee.clone(), token_addr.clone());
                     let held: i128 = env.storage().persistent().get(&held_key).unwrap_or(0);
-                    let updated = held.checked_add(fee).unwrap_or_else(|| panic_with_error!(env, Error::AmountOverflow));
+                    let updated = held
+                        .checked_add(fee)
+                        .unwrap_or_else(|| panic_with_error!(env, Error::AmountOverflow));
                     env.storage().persistent().set(&held_key, &updated);
                     env.storage().persistent().extend_ttl(
                         &held_key,
@@ -2076,7 +2072,9 @@ impl TipSplitter {
                 total_transferred += share;
                 let held_key = DataKey::Held(split.to.clone(), token_addr.clone());
                 let held: i128 = env.storage().persistent().get(&held_key).unwrap_or(0);
-                let updated = held.checked_add(share).unwrap_or_else(|| panic_with_error!(env, Error::AmountOverflow));
+                let updated = held
+                    .checked_add(share)
+                    .unwrap_or_else(|| panic_with_error!(env, Error::AmountOverflow));
                 env.storage().persistent().set(&held_key, &updated);
                 env.storage().persistent().extend_ttl(
                     &held_key,
@@ -2133,7 +2131,7 @@ impl TipSplitter {
         // Post-tip hook (#176): only now, after the funds and the event are
         // finalised, so a hook can never observe — or prevent — a tip that did
         // not settle.
-        Self::call_tip_hook(env, jar_id, from, amount, &token_addr);
+        Self::call_tip_hook(env, jar_id, from, amount, token_addr);
 
         seq
     }
@@ -2169,13 +2167,7 @@ impl TipSplitter {
     /// funds and published its event. A failed invocation is discarded rather
     /// than propagated — the whole point is that a broken badge contract cannot
     /// stop a creator being paid.
-    fn call_tip_hook(
-        env: &Env,
-        jar_id: &String,
-        from: &Address,
-        amount: i128,
-        token: &Address,
-    ) {
+    fn call_tip_hook(env: &Env, jar_id: &String, from: &Address, amount: i128, token: &Address) {
         let Some(hook): Option<Address> = env.storage().instance().get(&DataKey::TipHook) else {
             return;
         };
@@ -2563,7 +2555,9 @@ impl TipSplitter {
         caller.require_auth();
 
         env.storage().persistent().remove(&rec_key);
-        env.storage().persistent().remove(&DataKey::RecurringJar(id));
+        env.storage()
+            .persistent()
+            .remove(&DataKey::RecurringJar(id));
         env.events()
             .publish((symbol_short!("recr_del"), entry.supporter), (id, caller));
     }
@@ -2657,6 +2651,8 @@ impl TipSplitter {
         // And the owner's per-jar switch (#220).
         if jar.paused {
             panic_with_error!(&env, Error::JarPaused);
+        }
+
         // The slug may have been freed and claimed by someone else since the
         // supporter registered this schedule (#222). Fail with a typed error
         // before any state changes rather than paying the new jar. Schedules
@@ -2808,7 +2804,9 @@ impl TipSplitter {
             if amount < min_amount {
                 panic_with_error!(&env, Error::BelowMinTipAmount);
             }
-            env.storage().persistent().extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            env.storage()
+                .persistent()
+                .extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
         }
         Self::check_max_tip(&env, &jar_id, amount);
         let (_, net) = Self::split_fee(&env, amount);
@@ -3189,23 +3187,6 @@ impl TipSplitter {
     fn store_jar(env: &Env, jar_id: &String, jar: &Jar) {
         let key = DataKey::Jar(jar_id.clone());
         env.storage().persistent().set(&key, jar);
-        env.storage()
-            .persistent()
-            .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
-    }
-
-    /// Gives the jar under `jar_id` a fresh uid (#225).
-    fn assign_jar_uid(env: &Env, jar_id: &String) {
-        let count_key = DataKey::JarCount;
-        let uid: u128 = env
-            .storage()
-            .instance()
-            .get::<_, u128>(&count_key)
-            .unwrap_or(0)
-            + 1;
-        env.storage().instance().set(&count_key, &uid);
-        let key = DataKey::JarUid(jar_id.clone());
-        env.storage().persistent().set(&key, &uid);
         env.storage()
             .persistent()
             .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
