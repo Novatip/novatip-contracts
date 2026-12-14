@@ -59,6 +59,13 @@ pub struct TestToken;
 
 #[contractimpl]
 impl TestToken {
+    /// Seven decimals, like a Stellar Asset Contract. `tip_splitter`'s
+    /// constructor and `allow_token` probe `decimals` to reject addresses that
+    /// are not tokens (`InvalidToken`), so a mock token must answer it.
+    pub fn decimals(_env: Env) -> u32 {
+        7
+    }
+
     pub fn mint(env: Env, to: Address, amount: i128) {
         let k = TestTokenKey::Balance(to);
         let b: i128 = env.storage().persistent().get(&k).unwrap_or(0);
@@ -288,13 +295,7 @@ mod panicky_hook {
 
     #[contractimpl]
     impl PanickyHook {
-        pub fn on_tip(
-            _env: Env,
-            _jar_id: String,
-            _from: Address,
-            _amount: i128,
-            _token: Address,
-        ) {
+        pub fn on_tip(_env: Env, _jar_id: String, _from: Address, _amount: i128, _token: Address) {
             panic!("the badge contract blew up");
         }
     }
