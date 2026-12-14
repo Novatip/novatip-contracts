@@ -24,6 +24,12 @@ ignore = [
     # fix is only in crypto-bigint >= 0.7.6, which elliptic-curve 0.13 cannot
     # use. Remove once soroban-sdk moves to a release that pulls it in.
     { id = "RUSTSEC-2026-0387", reason = "test-host only; no patched 0.5.x release" },
+    # curve25519-dalek 4.1.3 AVX-512 scalar multiplication bug. Reached only
+    # through soroban-env-host -> ed25519-dalek (the native test host); not in
+    # the contract wasm (`cargo tree -p tip-splitter --target wasm32v1-none -i
+    # ed25519-dalek` prints nothing). Fixed only in curve25519-dalek >= 5.1.0,
+    # which ed25519-dalek 2.x / soroban-sdk 22 cannot use. Remove on an SDK bump.
+    { id = "RUSTSEC-2026-0620", reason = "test-host only; fix needs curve25519-dalek 5.x" },
 ]
 
 [licenses]
