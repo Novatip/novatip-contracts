@@ -32,7 +32,8 @@ env:
   # quickstart release that matches the same protocol, in the same pull request,
   # and re-run this job. `latest` is not used, because it can move to a protocol
   # the pinned CLI does not support.
-  QUICKSTART_IMAGE: 'stellar/quickstart:v27.1.0'
+  # stellar/quickstart has no vX.Y.Z tags; v<build>-latest tags are immutable.
+  QUICKSTART_IMAGE: 'stellar/quickstart:v696-b1691.1-latest'
 
 jobs:
   e2e:
