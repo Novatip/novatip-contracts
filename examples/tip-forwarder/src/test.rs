@@ -215,6 +215,13 @@ pub struct HostileToken;
 
 #[contractimpl]
 impl HostileToken {
+    /// Seven decimals, like a Stellar Asset Contract. `tip_splitter`'s
+    /// constructor and `allow_token` probe `decimals` to reject addresses that
+    /// are not tokens (`InvalidToken`), so a mock token must answer it.
+    pub fn decimals(_env: Env) -> u32 {
+        7
+    }
+
     pub fn mint(env: Env, to: Address, amount: i128) {
         let k = HostileTokenKey::Balance(to);
         let b: i128 = env.storage().persistent().get(&k).unwrap_or(0);
@@ -308,5 +315,8 @@ fn forwarded_tip_fails_when_a_recipients_share_must_be_held() {
     assert_eq!(token_client.balance(&bob), 0);
     assert_eq!(token_client.balance(&s.splitter), 0);
     assert_eq!(token_client.balance(&s.forwarder), 1_000);
-    assert_eq!(TipSplitterClient::new(env, &s.splitter).get_held(&bob, &s.token), 0);
+    assert_eq!(
+        TipSplitterClient::new(env, &s.splitter).get_held(&bob, &s.token),
+        0
+    );
 }

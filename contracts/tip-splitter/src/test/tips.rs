@@ -1749,7 +1749,7 @@ fn tip_cost_budget_1_recipient() {
 /// Measured figures (`env.cost_estimate()`):
 /// - CPU instructions: ~63,682,597
 /// - Memory bytes:     ~16,201,116
-/// - Read entries:     34
+/// - Read entries:     44 (34 before jar uids added one read per jar, #222/#225)
 /// - Write entries:    223 (200 recipient balances + 10 jar stats + 10 supporter stats
 ///                          + tipper balance + token instance + splitter instance)
 /// - Read bytes:       20,488
@@ -1758,7 +1758,7 @@ fn tip_cost_budget_1_recipient() {
 fn tip_many_cost_budget_max_batch_with_full_jars() {
     const MAX_BATCH_CPU_INSTRUCTIONS: u64 = 100_000_000;
     const MAX_BATCH_MEMORY_BYTES: u64 = 40_000_000;
-    const MAX_BATCH_READ_ENTRIES: u32 = 40;
+    const MAX_BATCH_READ_ENTRIES: u32 = 50;
     const MAX_BATCH_WRITE_ENTRIES: u32 = 230;
     const MAX_BATCH_READ_BYTES: u32 = 30_000;
     const MAX_BATCH_WRITE_BYTES: u32 = 65_536;
@@ -2670,7 +2670,7 @@ fn tip_error_order_above_max_tip_amount_before_insufficient_balance() {
 }
 
 #[test]
-fn tip_error_order_insufficient_balance_before_split_errors() {
+fn tip_error_order_split_errors_before_insufficient_balance() {
     let s = setup();
     let env = &s.env;
     let client = TipSplitterClient::new(env, &s.contract);
@@ -2693,14 +2693,22 @@ fn tip_error_order_insufficient_balance_before_split_errors() {
     let tipper = Address::generate(env);
     let msg = String::from_str(env, "");
 
-    // A 1 bps share of 1 truncates to zero (SplitAmountTooSmall).
+    // A 1 bps share of 1 truncates to zero. The split is computed before the
+    // balance check, because the balance is compared with what the plan
+    // actually moves (a tipper who is a recipient keeps their own share), so
+    // SplitAmountTooSmall wins over the empty wallet.
     assert_eq!(
         client.try_tip(&tipper, &jar_id, &1, &msg),
-        Err(Ok(Error::InsufficientBalance.into()))
+        Err(Ok(Error::SplitAmountTooSmall.into()))
     );
-    // i128::MAX * 9_999 overflows (AmountOverflow).
+    // i128::MAX * 9_999 overflows, and that is reported before the balance.
     assert_eq!(
         client.try_tip(&tipper, &jar_id, &i128::MAX, &msg),
+        Err(Ok(Error::AmountOverflow.into()))
+    );
+    // With a payable amount, the empty wallet is what fails.
+    assert_eq!(
+        client.try_tip(&tipper, &jar_id, &10_000, &msg),
         Err(Ok(Error::InsufficientBalance.into()))
     );
 }

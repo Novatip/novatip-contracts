@@ -1,6 +1,6 @@
 {
   "generators": {
-    "address": 23,
+    "address": 20,
     "nonce": 0
   },
   "auth": [
@@ -26,7 +26,7 @@
     [],
     [
       [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOHR6",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO",
         {
           "function": {
             "contract_fn": {
@@ -34,7 +34,7 @@
               "function_name": "create_jar",
               "args": [
                 {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOHR6"
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO"
                 },
                 {
                   "string": "@minimum_prop"
@@ -48,7 +48,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 1117
+                            "u32": 73
                           }
                         },
                         {
@@ -68,7 +68,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 1082
+                            "u32": 242
                           }
                         },
                         {
@@ -88,7 +88,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 697
+                            "u32": 580
                           }
                         },
                         {
@@ -108,7 +108,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 72
+                            "u32": 317
                           }
                         },
                         {
@@ -128,7 +128,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 423
+                            "u32": 402
                           }
                         },
                         {
@@ -148,7 +148,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 803
+                            "u32": 822
                           }
                         },
                         {
@@ -168,7 +168,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 182
+                            "u32": 1154
                           }
                         },
                         {
@@ -188,7 +188,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 381
+                            "u32": 649
                           }
                         },
                         {
@@ -208,7 +208,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 46
+                            "u32": 916
                           }
                         },
                         {
@@ -228,7 +228,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 875
+                            "u32": 1041
                           }
                         },
                         {
@@ -248,7 +248,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 313
+                            "u32": 29
                           }
                         },
                         {
@@ -268,7 +268,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 505
+                            "u32": 103
                           }
                         },
                         {
@@ -288,7 +288,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 715
+                            "u32": 1583
                           }
                         },
                         {
@@ -308,7 +308,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 138
+                            "u32": 1376
                           }
                         },
                         {
@@ -328,7 +328,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 1165
+                            "u32": 713
                           }
                         },
                         {
@@ -337,66 +337,6 @@
                           },
                           "val": {
                             "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABHGT6"
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "map": [
-                        {
-                          "key": {
-                            "symbol": "bps"
-                          },
-                          "val": {
-                            "u32": 543
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "to"
-                          },
-                          "val": {
-                            "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO"
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "map": [
-                        {
-                          "key": {
-                            "symbol": "bps"
-                          },
-                          "val": {
-                            "u32": 334
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "to"
-                          },
-                          "val": {
-                            "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABKXA6"
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "map": [
-                        {
-                          "key": {
-                            "symbol": "bps"
-                          },
-                          "val": {
-                            "u32": 609
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "to"
-                          },
-                          "val": {
-                            "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABMPZO"
                           }
                         }
                       ]
@@ -420,7 +360,7 @@
               "function_name": "set_fee_bps",
               "args": [
                 {
-                  "u32": 335
+                  "u32": 498
                 }
               ]
             }
@@ -431,7 +371,7 @@
     ],
     [
       [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOHR6",
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO",
         {
           "function": {
             "contract_fn": {
@@ -444,7 +384,7 @@
                 {
                   "i128": {
                     "hi": 0,
-                    "lo": 11366
+                    "lo": 16876
                   }
                 }
               ]
@@ -612,7 +552,7 @@
                         "symbol": "owner"
                       },
                       "val": {
-                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOHR6"
+                        "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO"
                       }
                     },
                     {
@@ -636,7 +576,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 1117
+                                  "u32": 73
                                 }
                               },
                               {
@@ -656,7 +596,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 1082
+                                  "u32": 242
                                 }
                               },
                               {
@@ -676,7 +616,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 697
+                                  "u32": 580
                                 }
                               },
                               {
@@ -696,7 +636,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 72
+                                  "u32": 317
                                 }
                               },
                               {
@@ -716,7 +656,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 423
+                                  "u32": 402
                                 }
                               },
                               {
@@ -736,7 +676,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 803
+                                  "u32": 822
                                 }
                               },
                               {
@@ -756,7 +696,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 182
+                                  "u32": 1154
                                 }
                               },
                               {
@@ -776,7 +716,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 381
+                                  "u32": 649
                                 }
                               },
                               {
@@ -796,7 +736,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 46
+                                  "u32": 916
                                 }
                               },
                               {
@@ -816,7 +756,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 875
+                                  "u32": 1041
                                 }
                               },
                               {
@@ -836,7 +776,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 313
+                                  "u32": 29
                                 }
                               },
                               {
@@ -856,7 +796,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 505
+                                  "u32": 103
                                 }
                               },
                               {
@@ -876,7 +816,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 715
+                                  "u32": 1583
                                 }
                               },
                               {
@@ -896,7 +836,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 138
+                                  "u32": 1376
                                 }
                               },
                               {
@@ -916,7 +856,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 1165
+                                  "u32": 713
                                 }
                               },
                               {
@@ -928,71 +868,59 @@
                                 }
                               }
                             ]
-                          },
-                          {
-                            "map": [
-                              {
-                                "key": {
-                                  "symbol": "bps"
-                                },
-                                "val": {
-                                  "u32": 543
-                                }
-                              },
-                              {
-                                "key": {
-                                  "symbol": "to"
-                                },
-                                "val": {
-                                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO"
-                                }
-                              }
-                            ]
-                          },
-                          {
-                            "map": [
-                              {
-                                "key": {
-                                  "symbol": "bps"
-                                },
-                                "val": {
-                                  "u32": 334
-                                }
-                              },
-                              {
-                                "key": {
-                                  "symbol": "to"
-                                },
-                                "val": {
-                                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABKXA6"
-                                }
-                              }
-                            ]
-                          },
-                          {
-                            "map": [
-                              {
-                                "key": {
-                                  "symbol": "bps"
-                                },
-                                "val": {
-                                  "u32": 609
-                                }
-                              },
-                              {
-                                "key": {
-                                  "symbol": "to"
-                                },
-                                "val": {
-                                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABMPZO"
-                                }
-                              }
-                            ]
                           }
                         ]
                       }
                     }
                   ]
+                }
+              }
+            },
+            "ext": "v0"
+          },
+          1000000
+        ]
+      ],
+      [
+        {
+          "contract_data": {
+            "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+            "key": {
+              "vec": [
+                {
+                  "symbol": "JarUid"
+                },
+                {
+                  "string": "@minimum_prop"
+                }
+              ]
+            },
+            "durability": "persistent"
+          }
+        },
+        [
+          {
+            "last_modified_ledger_seq": 0,
+            "data": {
+              "contract_data": {
+                "ext": "v0",
+                "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+                "key": {
+                  "vec": [
+                    {
+                      "symbol": "JarUid"
+                    },
+                    {
+                      "string": "@minimum_prop"
+                    }
+                  ]
+                },
+                "durability": "persistent",
+                "val": {
+                  "u128": {
+                    "hi": 0,
+                    "lo": 1
+                  }
                 }
               }
             },
@@ -1039,7 +967,7 @@
                 "val": {
                   "i128": {
                     "hi": 0,
-                    "lo": 11366
+                    "lo": 16876
                   }
                 }
               }
@@ -1124,7 +1052,22 @@
                           ]
                         },
                         "val": {
-                          "u32": 335
+                          "u32": 498
+                        }
+                      },
+                      {
+                        "key": {
+                          "vec": [
+                            {
+                              "symbol": "JarCount"
+                            }
+                          ]
+                        },
+                        "val": {
+                          "u128": {
+                            "hi": 0,
+                            "lo": 1
+                          }
                         }
                       },
                       {
@@ -1152,7 +1095,7 @@
       [
         {
           "contract_data": {
-            "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOHR6",
+            "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO",
             "key": {
               "ledger_key_nonce": {
                 "nonce": 4837995959683129791
@@ -1167,7 +1110,7 @@
             "data": {
               "contract_data": {
                 "ext": "v0",
-                "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOHR6",
+                "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO",
                 "key": {
                   "ledger_key_nonce": {
                     "nonce": 4837995959683129791
@@ -1185,7 +1128,7 @@
       [
         {
           "contract_data": {
-            "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOHR6",
+            "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO",
             "key": {
               "ledger_key_nonce": {
                 "nonce": 5541220902715666415
@@ -1200,7 +1143,7 @@
             "data": {
               "contract_data": {
                 "ext": "v0",
-                "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABOHR6",
+                "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABI7IO",
                 "key": {
                   "ledger_key_nonce": {
                     "nonce": 5541220902715666415

@@ -32,7 +32,8 @@ env:
   # quickstart release that matches the same protocol, in the same pull request,
   # and re-run this job. `latest` is not used, because it can move to a protocol
   # the pinned CLI does not support.
-  QUICKSTART_IMAGE: 'stellar/quickstart:v27.1.0'
+  # stellar/quickstart has no vX.Y.Z tags; v<build>-latest tags are immutable.
+  QUICKSTART_IMAGE: 'stellar/quickstart:v696-b1691.1-latest'
 
 jobs:
   e2e:
@@ -231,7 +232,7 @@ jobs:
           ./scripts/tip.sh
           # recipient3 has no trustline, so the contract keeps its share.
           HELD=$(stellar contract invoke -q --id "$(cat .contract-id.local)" --source deployer --network local -- \
-            get_held --recipient "$(stellar keys address recipient3)" | jq -r .)
+            get_held --recipient "$(stellar keys address recipient3)" --token "${TOKEN_ID}" | jq -r .)
           echo "held for recipient3: ${HELD}"
           test "${HELD}" = "1000000" || { echo "FAIL: recipient3 should hold 1000000, got ${HELD}"; exit 1; }
 
@@ -242,11 +243,11 @@ jobs:
           RECIPIENT3=$(stellar keys address recipient3)
           stellar tx new change-trust --source recipient3 --line "TEST:${ISSUER}" --network local
           stellar contract invoke -q --id "$(cat .contract-id.local)" --source recipient3 --network local -- \
-            withdraw_held --recipient "${RECIPIENT3}"
+            withdraw_held --recipient "${RECIPIENT3}" --token "${TOKEN_ID}"
           BAL3=$(stellar contract invoke -q --id "${TOKEN_ID}" --source deployer --network local -- \
             balance --id "${RECIPIENT3}" | jq -r .)
           HELD=$(stellar contract invoke -q --id "$(cat .contract-id.local)" --source deployer --network local -- \
-            get_held --recipient "${RECIPIENT3}" | jq -r .)
+            get_held --recipient "${RECIPIENT3}" --token "${TOKEN_ID}" | jq -r .)
           echo "recipient3 balance: ${BAL3}, still held: ${HELD}"
           test "${BAL3}" = "1000000" || { echo "FAIL: recipient3 expected 1000000, got ${BAL3}"; exit 1; }
           test "${HELD}" = "0" || { echo "FAIL: held should be cleared, got ${HELD}"; exit 1; }

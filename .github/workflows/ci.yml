@@ -83,7 +83,7 @@ jobs:
           tool: cargo-deny
 
       - name: Run cargo deny
-        run: cargo deny check --all-features
+        run: cargo deny --all-features check
 
   build-test:
     runs-on: ubuntu-latest
@@ -157,7 +157,12 @@ jobs:
       - name: Build the base wasm
         if: github.event_name == 'pull_request'
         working-directory: base
-        run: stellar contract build
+        # A base that does not build (a broken main) must not block the PR that
+        # fixes it: the size comparison is skipped with a warning instead.
+        run: |
+          if ! stellar contract build; then
+            echo "::warning::the base branch does not build; skipping the wasm size comparison"
+          fi
 
       # Writes base, PR and delta to the job summary and the PR body text. Growth
       # above MAX_WASM_GROWTH_BYTES fails the job in the next step unless the PR
@@ -172,7 +177,12 @@ jobs:
           set -euo pipefail
           BASE_WASM=base/target/wasm32v1-none/release/tip_splitter.wasm
           PR_WASM=target/wasm32v1-none/release/tip_splitter.wasm
-          test -f "${BASE_WASM}" || { echo "error: ${BASE_WASM} was not built" >&2; exit 1; }
+          if [ ! -f "${BASE_WASM}" ]; then
+            echo "### Wasm size vs base" >> "${GITHUB_STEP_SUMMARY}"
+            echo "Skipped: the base branch did not build." >> "${GITHUB_STEP_SUMMARY}"
+            echo "over=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           BASE_SIZE=$(wc -c < "${BASE_WASM}")
           PR_SIZE=$(wc -c < "${PR_WASM}")
           DELTA=$((PR_SIZE - BASE_SIZE))

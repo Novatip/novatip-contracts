@@ -326,7 +326,12 @@ fn collect_recurring_holds_a_fee_the_payee_cannot_receive() {
     let alice = Address::generate(env);
     let supporter = Address::generate(env);
     token.mint(&supporter, &1_000);
-    token.approve(&supporter, &s.contract, &1_000, &(env.ledger().sequence() + 100_000));
+    token.approve(
+        &supporter,
+        &s.contract,
+        &1_000,
+        &(env.ledger().sequence() + 100_000),
+    );
     let jar = String::from_str(env, "@recfee");
     client.create_jar(
         &Address::generate(env),
@@ -352,4 +357,3 @@ fn collect_recurring_holds_a_fee_the_payee_cannot_receive() {
     assert_eq!(client.get_held(&s.admin, &s.token), 10);
     assert_eq!(token.balance(&supporter), 0);
 }
-

@@ -19,9 +19,13 @@ set -euo pipefail
 # the new size plus ~25%, enough room for ordinary changes while still catching
 # a heavyweight dependency or profile regression.
 #
+# Wave 4 features (jar uids, recovery, per-token held balances, the token
+# decimals probe) took it to ~51 KiB; the ceiling is that plus ~25% again.
+# Shrinking it back is tracked as its own issue.
+#
 # Raising it is fine when the growth is understood and intentional — the point
 # is that the bump shows up in a diff and gets a reason.
-MAX_WASM_BYTES="${MAX_WASM_BYTES:-43008}"
+MAX_WASM_BYTES="${MAX_WASM_BYTES:-65536}"
 
 # Prefer the stellar-contract-build artifact (wasm32v1-none). Fall back to a
 # path argument for local use.

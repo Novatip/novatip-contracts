@@ -1472,7 +1472,7 @@ fn tip_writes_the_two_totals_entries() {
         "a tip writes the two totals entries, the transfer's own three, and the instance's sequence counter"
     );
     assert_eq!(
-        first.write_bytes, 1376,
+        first.write_bytes, 1428,
         "the totals cost more bytes per tip"
     );
     assert_eq!(
@@ -1836,12 +1836,13 @@ fn get_allowed_tokens_tracks_the_allowlist_and_is_capped() {
     client.disallow_token(&eurc);
     assert_eq!(client.get_allowed_tokens(), vec![env, s.token.clone()]);
 
+    // Real assets: `allow_token` rejects addresses that are not tokens.
     for _ in 1..MAX_ALLOWED_TOKENS {
-        client.allow_token(&Address::generate(env));
+        client.allow_token(&second_asset(env, &s.admin));
     }
     assert_eq!(client.get_allowed_tokens().len(), MAX_ALLOWED_TOKENS);
     assert_eq!(
-        client.try_allow_token(&Address::generate(env)),
+        client.try_allow_token(&second_asset(env, &s.admin)),
         Err(Ok(Error::TooManyAllowedTokens.into()))
     );
 }
@@ -1932,4 +1933,3 @@ fn supporter_totals_follow_a_renamed_jar_and_not_the_old_slug() {
     let still = client.get_supporter_stats(&new_id, &supporter);
     assert_eq!((still.tip_count, still.total), (1, 300));
 }
-

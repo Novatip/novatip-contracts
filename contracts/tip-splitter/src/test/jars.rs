@@ -2166,4 +2166,3 @@ fn rename_jar_needs_only_the_owner_when_no_registrar_is_set() {
     client.rename_jar(&old_id, &new_id);
     assert!(client.jar_exists(&new_id));
 }
-

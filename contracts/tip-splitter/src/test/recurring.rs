@@ -613,6 +613,8 @@ fn collect_recurring_respects_the_contract_pause_and_the_jar_pause() {
     assert_eq!(token.balance(&alice), 700);
     assert_eq!(token.balance(&bob), 300);
     assert_eq!(client.get_recurring(&id).next_due_ledger, due + 100);
+}
+
 /// #221 — a schedule whose supporter is the jar's only recipient moves no
 /// funds, so it is refused when created, and a schedule that becomes one after
 /// the jar's splits change is refused at collection with no state change.
@@ -663,7 +665,12 @@ fn recurring_that_moves_no_funds_is_rejected() {
     );
     let token = token::Client::new(env, &s.token);
     token::StellarAssetClient::new(env, &s.token).mint(&supporter, &1_000);
-    token.approve(&supporter, &s.contract, &1_000, &(env.ledger().sequence() + 100_000));
+    token.approve(
+        &supporter,
+        &s.contract,
+        &1_000,
+        &(env.ledger().sequence() + 100_000),
+    );
     let id = client.create_recurring(&supporter, &jar, &500, &100, &String::from_str(env, "m"));
     let due = client.get_recurring(&id).next_due_ledger;
 
@@ -769,4 +776,3 @@ fn recurring_never_pays_whoever_claims_a_renamed_jars_old_slug() {
     assert_eq!(token.balance(&squatter), 0);
     assert_eq!(token.balance(&supporter), 10_000);
 }
-

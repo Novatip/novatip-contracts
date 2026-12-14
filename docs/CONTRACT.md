@@ -247,7 +247,7 @@ written as raised only when every earlier check has passed.
 | `admin_recover_jar(jar_id, new_owner)` | contract admin | `JarNotFound` → `InvalidRecipient` (new owner is current owner, contract, or token) | Reassign a jar after owner-key loss. Preserves splits and flags; emits `jar_recov`. |
 | `delete_jar(jar_id)` | current jar `owner`, plus every current recipient when the jar is locked | `JarNotFound` | Delete a registered jar and free its slug for reuse. Removes the jar, its stats, and the associated minimum-tip value. Emits a `jar_del` event with the jar id as a topic. |
 | `rename_jar(jar_id, new_jar_id)` | jar `owner` (+ registrar co-auth over `(new_jar_id, owner)` when set) | `InvalidJarId` (new id not a canonical `@`-prefixed `[a-z0-9_-]{3,32}` slug) → `JarNotFound` → `JarIdInUse` | Move a jar, its stats and its minimum to `new_jar_id`. The old id stops resolving once the move is complete. Emits a `jar_rnm` event with the old jar id as a topic and `JarRenamedEvent { version, jar_id, new_jar_id }` data. |
-| `tip(from, jar_id, amount, message)` | `from` | `ContractPaused` → `NotInitialized` → `AmountZero` (amount = 0) / `AmountNegative` (amount < 0) → `MessageTooLong` → `JarNotFound` → `JarPaused` → `BelowMinTipAmount` → `InsufficientBalance` → `SplitAmountTooSmall` (a share truncates to zero) / `AmountOverflow` (`amount * bps` overflows `i128`) | Transfer `amount` USDC from `from`, split across the jar's recipients. Emits a `tip` event carrying the per-recipient breakdown. Rejects amounts below the jar's minimum with `BelowMinTipAmount` and amounts that cannot pay every recipient with `SplitAmountTooSmall`; see [the smallest amount a jar accepts](#the-smallest-amount-a-jar-accepts-86). A failing token `transfer` reverts the whole call with the **token contract's own error**, not one of this contract's codes (e.g. an insufficient balance). |
+| `tip(from, jar_id, amount, message)` | `from` | `ContractPaused` → `NotInitialized` → `AmountZero` (amount = 0) / `AmountNegative` (amount < 0) → `MessageTooLong` → `JarNotFound` → `JarPaused` → `BelowMinTipAmount` → `AboveMaxTipAmount` → `SplitAmountTooSmall` (a share truncates to zero) / `AmountOverflow` (`amount * bps` overflows `i128`) → `InsufficientBalance` (checked against what the plan moves, fee included) | Transfer `amount` USDC from `from`, split across the jar's recipients. Emits a `tip` event carrying the per-recipient breakdown. Rejects amounts below the jar's minimum with `BelowMinTipAmount` and amounts that cannot pay every recipient with `SplitAmountTooSmall`; see [the smallest amount a jar accepts](#the-smallest-amount-a-jar-accepts-86). A failing token `transfer` reverts the whole call with the **token contract's own error**, not one of this contract's codes (e.g. an insufficient balance). |
 | `get_jar(jar_id) -> Jar` | — | `JarNotFound` | Read a jar's configuration. Panics with `JarNotFound` if the slug is free. |
 | `get_jar_owner(jar_id) -> Address` | — | `JarNotFound` | Read just a jar's owner. Panics with `JarNotFound` if the slug is free. |
 | `get_split_count(jar_id) -> u32` | — | `JarNotFound` | How many recipients a jar pays. Panics with `JarNotFound` if the slug is free. |
@@ -1011,6 +1011,7 @@ exactly the way issue #87 found it had.
 | 46 | `RemovalNotRequested` | `execute_recipient_removal` found no pending removal for the jar, or the jar's splits changed since it was announced (#239). |
 | 47 | `RemovalNotReady` | `execute_recipient_removal` was called before the 120 960-ledger delay elapsed (#239). |
 | 48 | `JarChanged` | `collect_recurring` found that the schedule's slug now names a different jar than the one it was created for, after the jar was deleted and the slug re-created (#222). |
+| 49 | `InvalidToken` | `allow_token` or the constructor was given an address that is not a Stellar Asset Contract (it does not answer `decimals`), or the contract's own address. Raised before anything is stored. |
 
 Error codes are part of the public interface: `@novatip/sdk` and the frontend
 both map these numbers to user-facing messages. New variants are **appended**
@@ -1788,7 +1789,7 @@ with the counters disabled:
 | | without totals | with totals | difference |
 |---|---|---|---|
 | Ledger writes | 4 | 6 | **+2 entries** |
-| Bytes written | 884 | 1376 | **+492 bytes** |
+| Bytes written | 884 | 1428 | ~+540 bytes (baseline not re-measured) |
 | Persistent rent bumps | 2 | 4 | **+2** |
 
 The write columns were re-measured against the merged payout path — the
@@ -1796,8 +1797,10 @@ The write columns were re-measured against the merged payout path — the
 counter writes the contract instance each tip and the escrow fallback (#171)
 enlarged the per-tip footprint. The rent-bump columns are one lower than
 before because `create_jar` now extends the jar's TTL, so a tip to a fresh jar
-no longer bumps it. The **differential the #167 PR documented still
-holds exactly: two writes, 404 bytes, two rent bumps per tip**. The modelled
+no longer bumps it. The "with totals" bytes grew again when supporter totals
+moved to jar-uid keys (#225), and the baseline was not re-measured then, so the
+byte difference is approximate. The **two extra writes and two extra rent
+bumps per tip still hold exactly**. The modelled
 CPU delta predates those merges and was not re-measured here.
 
 The difference is flat, not cumulative: a second tip by the same supporter to
@@ -2106,6 +2109,7 @@ This build ships `version() == 14`. Every bump since `version()` was added:
 | 12 | Held balances are keyed by token: `get_held(recipient, token)` and `withdraw_held(recipient, token)` take the token, and the `withdraw` event is version 2 with a `token` field. Held balances written under the old single-token key are not migrated. No new error codes. | #219 |
 | 13 | Recurring schedules are bound to the jar they were created for, with the new `JarChanged` error (48). No function signature changed. | #222 |
 | 14 | A protocol fee the payee cannot receive is escrowed for them (`Held(payee, token)`, collected with `withdraw_held`) instead of failing the tip, and the new `fee_held` event records it. No new error codes. | #226 |
+| 15 | `allow_token` and the constructor reject an address that is not a Stellar Asset Contract with the new `InvalidToken` error (49). It was merged with the number 44, which collided with `NotAuthorized`; it is appended as 49 instead. No function signature changed. | #363 |
 
 `CHANGELOG.md` has the full entry for each change.
 

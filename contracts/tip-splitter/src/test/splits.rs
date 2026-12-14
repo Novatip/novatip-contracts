@@ -1233,8 +1233,6 @@ fn update_splits_leaves_the_owner_unchanged() {
 // #239 — recovering a locked jar from an unreachable recipient
 // ---------------------------------------------------------------------------
 
-use soroban_sdk::testutils::Ledger as _;
-
 /// A locked jar: alice 5000, bob 3000, carol 2000. Returns the pieces.
 fn locked_three(s: &Setup, id: &str) -> (String, Address, Address, Address, Address) {
     let env = &s.env;
@@ -1515,4 +1513,3 @@ fn delete_jar_on_an_unlocked_jar_needs_only_the_owner() {
     client.delete_jar(&jar_id);
     assert!(!client.jar_exists(&jar_id));
 }
-
