@@ -83,7 +83,7 @@ ci:
 		echo "ci: SKIPPED check-docs and check-interface (needs stellar and jq; CI runs them)"; \
 	fi
 	@if command -v cargo-deny >/dev/null 2>&1; then \
-		cargo deny check --all-features; \
+		cargo deny --all-features check; \
 	else \
 		echo "ci: SKIPPED cargo deny check (cargo-deny not installed; CI runs it)"; \
 	fi
