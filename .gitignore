@@ -33,3 +33,7 @@ identity.toml
 # committed (issue #136). If a property test fails, the seed is printed in
 # the test output and can be replayed via PROPTEST_CASES=1.
 proptest-regressions/
+
+# Local maintainer notes and issue drafts. They are filed on GitHub, never committed.
+NOVATIP_CONTRACT_ISSUES.md
+*issue-drafts*/
