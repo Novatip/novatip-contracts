@@ -723,7 +723,7 @@ fn tip_many_rolls_back_every_entry_when_one_fails() {
         &None,
     );
 
-    assert_eq!(result, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&result, Error::JarNotFound);
     assert_eq!(
         token.balance(&alice),
         0,
@@ -771,7 +771,7 @@ fn tip_on_missing_jar_fails() {
         &100,
         &String::from_str(env, "?"),
     );
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 /// Backs the check-order claim in `docs/CONTRACT.md`: `tip` rejects an
@@ -789,7 +789,7 @@ fn tip_rejects_over_long_message_before_jar_lookup() {
     // One byte over MAX_MESSAGE_LEN (280), sent to a slug that was never registered.
     let too_long = String::from_bytes(env, &[b'a'; 281]);
     let res = client.try_tip(&tipper, &String::from_str(env, "@ghost"), &100, &too_long);
-    assert_eq!(res, Err(Ok(Error::MessageTooLong.into())));
+    assert_contract_error(&res, Error::MessageTooLong);
 }
 
 #[test]
@@ -812,7 +812,7 @@ fn tip_rejects_nonpositive_amount() {
     client.create_jar(&owner, &jar_id, &splits);
 
     let res = client.try_tip(&tipper, &jar_id, &0, &String::from_str(env, ""));
-    assert_eq!(res, Err(Ok(Error::AmountZero.into())));
+    assert_contract_error(&res, Error::AmountZero);
 }
 
 /// An over-long message is rejected before any funds move — the guard sits
@@ -846,7 +846,7 @@ fn tip_rejects_over_long_message() {
     // One byte over MAX_MESSAGE_LEN (280).
     let too_long = String::from_bytes(env, &[b'a'; 281]);
     let res = client.try_tip(&tipper, &jar_id, &100, &too_long);
-    assert_eq!(res, Err(Ok(Error::MessageTooLong.into())));
+    assert_contract_error(&res, Error::MessageTooLong);
 
     // No funds may have moved.
     assert_eq!(token.balance(&alice), 0, "alice must not have been paid");
@@ -970,7 +970,7 @@ fn tip_rejects_multibyte_message_one_byte_over_limit() {
         "the contract counts bytes"
     );
     let res = client.try_tip(&tipper, &jar_id, &100, &message);
-    assert_eq!(res, Err(Ok(Error::MessageTooLong.into())));
+    assert_contract_error(&res, Error::MessageTooLong);
 
     assert_eq!(token.balance(&alice), 0, "alice must not have been paid");
     assert_eq!(
@@ -1040,7 +1040,7 @@ fn tip_fails_when_sender_has_insufficient_balance() {
     client.create_jar(&owner, &jar_id, &splits);
 
     let res = client.try_tip(&tipper, &jar_id, &100, &String::from_str(env, "oops"));
-    assert_eq!(res, Err(Ok(Error::InsufficientBalance.into())));
+    assert_contract_error(&res, Error::InsufficientBalance);
 
     // Balances must be unchanged — tipper keeps their 50, alice gets nothing.
     assert_eq!(token.balance(&tipper), 50);
@@ -1097,7 +1097,7 @@ fn tip_multi_recipient_no_partial_distribution_on_insufficient_balance() {
 
     // The call must fail with the contract's own insufficient-balance code,
     // not the token's overlapping number.
-    assert_eq!(res, Err(Ok(Error::InsufficientBalance.into())));
+    assert_contract_error(&res, Error::InsufficientBalance);
 
     // Atomicity: every recipient balance must still be 0 — no partial payment.
     assert_eq!(
@@ -1322,7 +1322,7 @@ fn tip_enforces_minimum_tip_amount() {
 
     // Tip below minimum (499) must fail with BelowMinTipAmount
     let res_low = client.try_tip(&tipper, &jar_id, &499_i128, &String::from_str(env, "small"));
-    assert_eq!(res_low, Err(Ok(Error::BelowMinTipAmount.into())));
+    assert_contract_error(&res_low, Error::BelowMinTipAmount);
 
     // Tip at exact minimum (500) must succeed
     let res_exact = client.try_tip(&tipper, &jar_id, &500_i128, &String::from_str(env, "exact"));
@@ -2210,7 +2210,7 @@ fn tip_rejects_invalid_utf8_message() {
     // 0xc3 starts a two-byte sequence but 0x28 is not a continuation byte.
     let invalid = String::from_bytes(env, &[0x00, 0xc3, 0x28]);
     let res = client.try_tip(&tipper, &jar_id, &100, &invalid);
-    assert_eq!(res, Err(Ok(Error::InvalidMessage.into())));
+    assert_contract_error(&res, Error::InvalidMessage);
 
     assert_eq!(token.balance(&alice), 0, "alice must not have been paid");
     assert_eq!(
@@ -2256,7 +2256,7 @@ fn tip_rejects_message_with_embedded_nul() {
 
     let with_nul = String::from_bytes(env, b"hello\0world");
     let res = client.try_tip(&tipper, &jar_id, &100, &with_nul);
-    assert_eq!(res, Err(Ok(Error::InvalidMessage.into())));
+    assert_contract_error(&res, Error::InvalidMessage);
 
     assert_eq!(token.balance(&alice), 0);
     assert_eq!(token.balance(&tipper), 500);
@@ -2287,7 +2287,7 @@ fn compute_shares_overflow_fails_with_amount_overflow() {
     );
 
     let res = client.try_preview_split(&jar_id, &i128::MAX);
-    assert_eq!(res, Err(Ok(Error::AmountOverflow.into())));
+    assert_contract_error(&res, Error::AmountOverflow);
 }
 
 /// A tipper who is also a recipient holding a non-final share keeps their own
@@ -2557,7 +2557,7 @@ fn tip_error_order_contract_paused_before_not_initialized() {
         &100,
         &String::from_str(env, ""),
     );
-    assert_eq!(res, Err(Ok(Error::ContractPaused.into())));
+    assert_contract_error(&res, Error::ContractPaused);
 }
 
 #[test]
@@ -2611,7 +2611,7 @@ fn tip_error_order_message_too_long_before_jar_not_found() {
         &100,
         &over_long_message(env),
     );
-    assert_eq!(res, Err(Ok(Error::MessageTooLong.into())));
+    assert_contract_error(&res, Error::MessageTooLong);
 }
 
 #[test]
@@ -2629,7 +2629,7 @@ fn tip_error_order_jar_paused_before_below_min_tip_amount() {
         &10,
         &String::from_str(env, ""),
     );
-    assert_eq!(res, Err(Ok(Error::JarPaused.into())));
+    assert_contract_error(&res, Error::JarPaused);
 }
 
 #[test]
@@ -2647,7 +2647,7 @@ fn tip_error_order_below_min_tip_amount_before_insufficient_balance() {
         &10,
         &String::from_str(env, ""),
     );
-    assert_eq!(res, Err(Ok(Error::BelowMinTipAmount.into())));
+    assert_contract_error(&res, Error::BelowMinTipAmount);
 }
 
 /// Not in the documented order for `tip`: the code checks the jar maximum
@@ -2666,7 +2666,7 @@ fn tip_error_order_above_max_tip_amount_before_insufficient_balance() {
         &200,
         &String::from_str(env, ""),
     );
-    assert_eq!(res, Err(Ok(Error::AboveMaxTipAmount.into())));
+    assert_contract_error(&res, Error::AboveMaxTipAmount);
 }
 
 #[test]
