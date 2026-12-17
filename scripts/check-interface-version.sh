@@ -1,4 +1,17 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
+# Fail when the PR template loses the interface checklist (#465).
+TEMPLATE=".github/pull_request_template.md"
+if [ -f "$TEMPLATE" ]; then
+  for needle in "INTERFACE_VERSION" "CHANGELOG.md" "docs/CONTRACT.md" "make ci"; do
+    if ! grep -qF "$needle" "$TEMPLATE"; then
+      echo "error: $TEMPLATE is missing the interface checklist item for $needle" >&2
+      exit 1
+    fi
+  done
+else
+  echo "error: $TEMPLATE is missing" >&2
+  exit 1
+fi
 # Fail when contracts/tip-splitter/interface.json differs from the base branch
 # but INTERFACE_VERSION in contracts/tip-splitter/src/lib.rs and CHANGELOG.md do not (#309).
 set -euo pipefail
@@ -68,7 +81,7 @@ else
 fi
 
 if [ -f "$BASE_INTERFACE" ] && diff -q "$BASE_INTERFACE" "$CURRENT_INTERFACE" >/dev/null 2>&1; then
-  echo "check-interface-version: OK — public interface unchanged from base"
+  echo "check-interface-version: OK â€” public interface unchanged from base"
   exit 0
 fi
 
@@ -120,4 +133,4 @@ if [ "$FAILED" = "true" ]; then
   exit 1
 fi
 
-echo "check-interface-version: OK — interface changed, INTERFACE_VERSION bumped (${BASE_VERSION} -> ${CURRENT_VERSION}) and CHANGELOG.md updated"
+echo "check-interface-version: OK â€” interface changed, INTERFACE_VERSION bumped (${BASE_VERSION} -> ${CURRENT_VERSION}) and CHANGELOG.md updated"
