@@ -26,7 +26,7 @@ fn create_jar_rejects_bad_bps_sum() {
     ];
 
     let res = client.try_create_jar(&owner, &String::from_str(env, "@sum-bad"), &bad);
-    assert_eq!(res, Err(Ok(Error::SplitSumNot100Pct.into())));
+    assert_contract_error(&res, Error::SplitSumNot100Pct);
 }
 
 /// No single share may exceed 100%. Such an entry can never belong to a set
@@ -49,7 +49,7 @@ fn create_jar_rejects_bps_above_one_hundred_percent() {
     ];
 
     let res = client.try_create_jar(&owner, &String::from_str(env, "@overshare"), &bad);
-    assert_eq!(res, Err(Ok(Error::SplitOutOfRange.into())));
+    assert_contract_error(&res, Error::SplitOutOfRange);
 }
 
 /// Overflow regression: `u32::MAX + 10_001` is `2^32 + 10_000`, so a wrapping
@@ -81,7 +81,7 @@ fn create_jar_rejects_bps_sum_that_wraps_u32() {
 
     let jar_id = String::from_str(env, "@wrap");
     let res = client.try_create_jar(&owner, &jar_id, &bad);
-    assert_eq!(res, Err(Ok(Error::SplitOutOfRange.into())));
+    assert_contract_error(&res, Error::SplitOutOfRange);
 
     // The jar must not have been stored.
     let jar = client.try_get_jar(&jar_id);
@@ -127,7 +127,7 @@ fn update_splits_rejects_bps_sum_that_wraps_u32() {
             },
         ],
     );
-    assert_eq!(res, Err(Ok(Error::SplitOutOfRange.into())));
+    assert_contract_error(&res, Error::SplitOutOfRange);
 
     // The original split must be untouched.
     let jar = client.get_jar(&jar_id);
@@ -157,7 +157,7 @@ fn create_jar_rejects_duplicate_recipient() {
     ];
 
     let res = client.try_create_jar(&owner, &String::from_str(env, "@dupaddr"), &dup);
-    assert_eq!(res, Err(Ok(Error::DuplicateRecipient.into())));
+    assert_contract_error(&res, Error::DuplicateRecipient);
 
     // The jar must not have been stored.
     let jar = client.try_get_jar(&String::from_str(env, "@dupaddr"));
@@ -192,7 +192,7 @@ fn create_jar_rejects_non_adjacent_duplicate_recipient() {
     ];
 
     let res = client.try_create_jar(&owner, &String::from_str(env, "@spread"), &dup);
-    assert_eq!(res, Err(Ok(Error::DuplicateRecipient.into())));
+    assert_contract_error(&res, Error::DuplicateRecipient);
 }
 
 /// A vector of distinct addresses must still be accepted and pay out normally —
@@ -305,7 +305,7 @@ fn update_splits_rejects_duplicate_recipient() {
             },
         ],
     );
-    assert_eq!(res, Err(Ok(Error::DuplicateRecipient.into())));
+    assert_contract_error(&res, Error::DuplicateRecipient);
 
     // The original two-way split must be untouched.
     let jar = client.get_jar(&jar_id);
@@ -338,7 +338,7 @@ fn create_jar_rejects_zero_bps_entry() {
     ];
 
     let res = client.try_create_jar(&owner, &String::from_str(env, "@zero"), &bad);
-    assert_eq!(res, Err(Ok(Error::SplitOutOfRange.into())));
+    assert_contract_error(&res, Error::SplitOutOfRange);
 
     // The jar must not have been stored.
     let jar = client.try_get_jar(&String::from_str(env, "@zero"));
@@ -369,7 +369,7 @@ fn create_jar_rejects_zero_bps_first_entry() {
     ];
 
     let res = client.try_create_jar(&owner, &String::from_str(env, "@zerofirst"), &bad);
-    assert_eq!(res, Err(Ok(Error::SplitOutOfRange.into())));
+    assert_contract_error(&res, Error::SplitOutOfRange);
 }
 
 /// A single recipient holding the whole jar must still carry a real share.
@@ -390,7 +390,7 @@ fn create_jar_rejects_all_zero_bps() {
     ];
 
     let res = client.try_create_jar(&owner, &String::from_str(env, "@allzero"), &bad);
-    assert_eq!(res, Err(Ok(Error::SplitOutOfRange.into())));
+    assert_contract_error(&res, Error::SplitOutOfRange);
 }
 
 /// `update_splits` runs the same validation, so a zero-bps entry can't be
@@ -432,7 +432,7 @@ fn update_splits_rejects_zero_bps_entry() {
             },
         ],
     );
-    assert_eq!(res, Err(Ok(Error::SplitOutOfRange.into())));
+    assert_contract_error(&res, Error::SplitOutOfRange);
 
     // The original splits must be untouched.
     let jar = client.get_jar(&jar_id);
@@ -460,7 +460,7 @@ fn update_splits_on_missing_jar_fails() {
 
     let jar_id = String::from_str(env, "@never-registered");
     let res = client.try_update_splits(&jar_id, &splits);
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 
     // The failed update must not have brought the jar into existence.
     assert!(
@@ -541,7 +541,7 @@ fn create_jar_rejects_too_many_recipients() {
     }
 
     let res = client.try_create_jar(&owner, &String::from_str(env, "@toobig"), &splits_vec);
-    assert_eq!(res, Err(Ok(Error::TooManyRecipients.into())));
+    assert_contract_error(&res, Error::TooManyRecipients);
 }
 
 #[test]

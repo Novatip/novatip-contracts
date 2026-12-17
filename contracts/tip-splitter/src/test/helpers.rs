@@ -97,3 +97,28 @@ pub fn events_for(env: &Env, contract: &Address, topic: Symbol) -> std::vec::Vec
         .map(|(_, topics, data)| (topics, data))
         .collect()
 }
+
+/// Assert that a `try_*` call failed with the given contract error (#495).
+/// Prints expected and actual errors on failure.
+#[track_caller]
+pub fn assert_contract_error<T, C>(
+    result: &Result<Result<T, soroban_sdk::Error>, Result<soroban_sdk::Error, C>>,
+    expected: impl Into<soroban_sdk::Error> + std::fmt::Debug,
+) where
+    T: std::fmt::Debug,
+    C: std::fmt::Debug,
+{
+    let expected_val: soroban_sdk::Error = expected.into();
+    match result {
+        Err(Ok(err)) => assert_eq!(
+            err, &expected_val,
+            "expected error {expected_val:?}, got {err:?}"
+        ),
+        Ok(Err(err)) => assert_eq!(
+            err, &expected_val,
+            "expected error {expected_val:?}, got {err:?}"
+        ),
+        Ok(Ok(v)) => panic!("expected error {expected_val:?}, got Ok({v:?})"),
+        Err(Err(err)) => panic!("expected error {expected_val:?}, got host error {err:?}"),
+    }
+}

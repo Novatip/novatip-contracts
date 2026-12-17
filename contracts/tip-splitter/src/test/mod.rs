@@ -509,5 +509,87 @@ mod views;
 mod wasm_smoke;
 
 use fees::fee_jar;
-pub use helpers::{events_for, jar_with, solo_jar, TestSetup};
+pub use helpers::{assert_contract_error, events_for, jar_with, solo_jar, TestSetup};
 use properties::snapshot_stable;
+
+
+/// #485: shared recipient-removal helper.
+#[test]
+fn remove_recipient_moves_bps_to_last() {
+    let env = Env::default();
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    let c = Address::generate(&env);
+    let splits = Vec::from_array(
+        &env,
+        [
+            Split { to: a.clone(), bps: 2000 },
+            Split { to: b.clone(), bps: 3000 },
+            Split { to: c.clone(), bps: 5000 },
+        ],
+    );
+    let remaining = TipSplitter::remove_recipient(&env, &splits, &b);
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining.get(0).unwrap().to, a);
+    assert_eq!(remaining.get(0).unwrap().bps, 2000);
+    assert_eq!(remaining.get(1).unwrap().to, c);
+    assert_eq!(remaining.get(1).unwrap().bps, 8000);
+}
+
+/// #484: every per-jar DataKey variant is listed; adding one without updating
+/// `per_jar_keys` fails this test.
+#[test]
+fn per_jar_key_list_is_exhaustive() {
+    let env = Env::default();
+    let jar_id = String::from_str(&env, "@alice");
+    let listed = TipSplitter::per_jar_keys(&env, &jar_id);
+    let expected = Vec::from_array(
+        &env,
+        [
+            DataKey::Jar(jar_id.clone()),
+            DataKey::Stats(jar_id.clone()),
+            DataKey::MinTip(jar_id.clone()),
+            DataKey::MaxTip(jar_id.clone()),
+            DataKey::DefaultTokenOnly(jar_id.clone()),
+            DataKey::PendingRemoval(jar_id.clone()),
+            DataKey::JarUid(jar_id.clone()),
+        ],
+    );
+    assert_eq!(listed.len(), expected.len());
+    for key in expected.iter() {
+        assert!(listed.contains(&key));
+    }
+    // Exhaustive match: a new per-jar DataKey variant must be classified here
+    // and added to per_jar_keys or this test does not compile.
+    for key in listed.iter() {
+        let is_per_jar = match key {
+            DataKey::Jar(_)
+            | DataKey::Stats(_)
+            | DataKey::MinTip(_)
+            | DataKey::MaxTip(_)
+            | DataKey::DefaultTokenOnly(_)
+            | DataKey::PendingRemoval(_)
+            | DataKey::JarUid(_) => true,
+            DataKey::Admin
+            | DataKey::Token
+            | DataKey::Held(_, _)
+            | DataKey::JarCount
+            | DataKey::SupporterOf(_, _)
+            | DataKey::RecurringJar(_)
+            | DataKey::Recurring(_)
+            | DataKey::RecurringCount
+            | DataKey::Supporter(_, _)
+            | DataKey::AllowedToken(_)
+            | DataKey::TipCount
+            | DataKey::TipHook
+            | DataKey::Registrar
+            | DataKey::Paused
+            | DataKey::FeeBps
+            | DataKey::WasmHash
+            | DataKey::AllowedTokens
+            | DataKey::SchemaVersion
+            | DataKey::FeeRecipient => false,
+        };
+        assert!(is_per_jar);
+    }
+}

@@ -51,7 +51,7 @@ withdrawal.
 ## Storage keys and lifetimes
 
 `DataKey` is the complete set of contract storage keys. Persistent entries have
-their own TTL: jar-related paths extend an entry to `JAR_TTL_LEDGERS` (1,000,000
+their own TTL, chosen by a named lifetime policy (`Lifetime::Jar`, `Lifetime::Escrow`, `Lifetime::Schedule`): jar-related paths extend an entry to `JAR_TTL_LEDGERS` (1,000,000
 ledgers) when it falls below `JAR_TTL_THRESHOLD` (500,000). Instance entries
 share one contract-instance TTL; `create_jar` and a successful tip extend the
 instance to the same target. An archived entry must be restored before it can

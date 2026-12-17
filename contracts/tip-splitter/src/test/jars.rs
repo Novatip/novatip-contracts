@@ -22,7 +22,7 @@ fn create_jar_rejects_duplicate_slug() {
 
     client.create_jar(&owner, &jar_id, &splits);
     let res = client.try_create_jar(&owner, &jar_id, &splits);
-    assert_eq!(res, Err(Ok(Error::JarExists.into())));
+    assert_contract_error(&res, Error::JarExists);
 }
 
 #[test]
@@ -521,7 +521,7 @@ fn create_jar_rejects_empty_jar_id() {
     ];
 
     let res = client.try_create_jar(&owner, &String::from_str(env, ""), &splits);
-    assert_eq!(res, Err(Ok(Error::InvalidJarId.into())));
+    assert_contract_error(&res, Error::InvalidJarId);
 }
 
 /// A slug body over 32 characters is rejected — it is used as a storage key,
@@ -548,7 +548,7 @@ fn create_jar_rejects_over_long_jar_id() {
     bytes[0] = b'@';
     let too_long = String::from_bytes(env, &bytes);
     let res = client.try_create_jar(&owner, &too_long, &splits);
-    assert_eq!(res, Err(Ok(Error::InvalidJarId.into())));
+    assert_contract_error(&res, Error::InvalidJarId);
 
     // The jar must not have been stored.
     assert!(
@@ -816,10 +816,10 @@ fn set_min_tip_amount_rejects_non_positive_amount() {
     );
 
     let res_zero = client.try_set_min_tip_amount(&jar_id, &Some(0_i128));
-    assert_eq!(res_zero, Err(Ok(Error::InvalidMinimumAmount.into())));
+    assert_contract_error(&res_zero, Error::InvalidMinimumAmount);
 
     let res_neg = client.try_set_min_tip_amount(&jar_id, &Some(-50_i128));
-    assert_eq!(res_neg, Err(Ok(Error::InvalidMinimumAmount.into())));
+    assert_contract_error(&res_neg, Error::InvalidMinimumAmount);
 }
 
 #[test]
@@ -830,7 +830,7 @@ fn set_min_tip_amount_on_missing_jar_fails() {
 
     let jar_id = String::from_str(env, "@ghost");
     let res = client.try_set_min_tip_amount(&jar_id, &Some(100_i128));
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 // ---------------------------------------------------------------------------
@@ -876,7 +876,7 @@ fn paused_jar_rejects_tips_until_unpaused() {
     assert!(client.is_jar_paused(&jar_id));
 
     let res = client.try_tip(&tipper, &jar_id, &100, &String::from_str(env, "paused"));
-    assert_eq!(res, Err(Ok(Error::JarPaused.into())));
+    assert_contract_error(&res, Error::JarPaused);
     let res_token = client.try_tip_in_token(
         &tipper,
         &jar_id,
@@ -884,7 +884,7 @@ fn paused_jar_rejects_tips_until_unpaused() {
         &100,
         &String::from_str(env, "paused"),
     );
-    assert_eq!(res_token, Err(Ok(Error::JarPaused.into())));
+    assert_contract_error(&res_token, Error::JarPaused);
     let batch = vec![
         env,
         TipRequest {
@@ -1775,7 +1775,7 @@ fn default_token_only_jar_rejects_other_tokens() {
         &100,
         &String::from_str(env, "eurc"),
     );
-    assert_eq!(res, Err(Ok(Error::NonDefaultToken.into())));
+    assert_contract_error(&res, Error::NonDefaultToken);
     assert_eq!(eurc_client.balance(&alice), 0);
 
     // The default token still settles.
