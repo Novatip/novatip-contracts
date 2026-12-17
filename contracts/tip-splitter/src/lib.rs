@@ -128,6 +128,28 @@ const INSTANCE_TTL_LEDGERS: u32 = JAR_TTL_LEDGERS;
 /// Matches `JAR_TTL_THRESHOLD`: extend when half the lifetime remains so active
 /// contracts don't pay the write cost on every call.
 const INSTANCE_TTL_THRESHOLD: u32 = JAR_TTL_THRESHOLD;
+/// Named storage lifetime policies (#492). Each policy is a `(threshold,
+/// extend_to)` pair passed to `extend_ttl`, so every call site states which
+/// kind of entry it is keeping alive instead of repeating magic numbers.
+enum Lifetime {
+    /// Jar-owned persistent entries: jars, stats, uid bindings, min/max tips.
+    Jar,
+    /// Held balances awaiting claim or refund.
+    Escrow,
+    /// Recurring tip schedules.
+    Schedule,
+}
+
+impl Lifetime {
+    /// `(threshold, extend_to)` for `extend_ttl`.
+    fn ttl(self) -> (u32, u32) {
+        match self {
+            Lifetime::Jar => (Lifetime::Jar.threshold(), Lifetime::Jar.extend_to()),
+            Lifetime::Escrow => (Lifetime::Jar.threshold(), Lifetime::Jar.extend_to()),
+            Lifetime::Schedule => (Lifetime::Jar.threshold(), Lifetime::Jar.extend_to()),
+        }
+    }
+}
 
 /// The public interface this deployment speaks.
 ///
@@ -189,10 +211,8 @@ pub struct Jar {
     pub paused: bool,
 }
 
-/// The stored form of a jar. Kept as an alias of `Jar`: a Rust type alias
-/// does not appear in the contract spec, whereas an aliased field type does,
-/// and a spec that names an undefined `CompactSplit` breaks generated bindings.
-pub type JarRecord = Jar;
+
+
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -866,7 +886,7 @@ impl TipSplitter {
         // alive alongside its jars.
         env.storage()
             .instance()
-            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_LEDGERS);
+            .extend_ttl(Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
 
         env.events().publish(
             (symbol_short!("jar_crtd"), jar_id),
@@ -1063,7 +1083,7 @@ impl TipSplitter {
         );
         env.storage()
             .persistent()
-            .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         env.events().publish(
             (symbol_short!("rm_req"), jar_id),
             RemovalRequestedEvent {
@@ -1457,6 +1477,75 @@ impl TipSplitter {
         // Copy jar to new id
         Self::store_jar(&env, &new_jar_id, &jar);
 
+        // Delete old id
+        env.storage()
+            .persistent()
+            .remove(&DataKey::Jar(jar_id.clone()));
+        env.storage()
+            .persistent()
+            .remove(&DataKey::PendingRemoval(jar_id.clone()));
+
+        // The jar keeps its uid, so its supporter totals follow it to the new
+        // slug and the old slug starts clean when someone registers it (#225).
+        // The jar keeps its uid under the new slug, so a schedule created for the
+        // old slug can no longer be mistaken for one that follows the jar (#222).
+        let old_uid_key = DataKey::JarUid(jar_id.clone());
+        if let Some(uid) = env.storage().persistent().get::<_, u128>(&old_uid_key) {
+            let new_uid_key = DataKey::JarUid(new_jar_id.clone());
+            env.storage().persistent().set(&new_uid_key, &uid);
+            env.storage()
+                .persistent()
+                .extend_ttl(&new_uid_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+            env.storage().persistent().remove(&old_uid_key);
+        }
+
+        // Move stats too
+        let old_stats_key = DataKey::Stats(jar_id.clone());
+        let new_stats_key = DataKey::Stats(new_jar_id.clone());
+        if let Some(stats) = env
+            .storage()
+            .persistent()
+            .get::<_, JarStats>(&old_stats_key)
+        {
+            env.storage().persistent().set(&new_stats_key, &stats);
+            env.storage().persistent().extend_ttl(
+                &new_stats_key,
+                Lifetime::Jar.threshold(),
+                Lifetime::Jar.extend_to(),
+            );
+            env.storage().persistent().remove(&old_stats_key);
+        }
+
+        // Move min tip if present
+        let old_min_key = DataKey::MinTip(jar_id.clone());
+        let new_min_key = DataKey::MinTip(new_jar_id.clone());
+        if let Some(min_amount) = env.storage().persistent().get::<_, i128>(&old_min_key) {
+            env.storage().persistent().set(&new_min_key, &min_amount);
+            env.storage()
+                .persistent()
+                .extend_ttl(&new_min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+            env.storage().persistent().remove(&old_min_key);
+        }
+        let old_max_key = DataKey::MaxTip(jar_id.clone());
+        if let Some(max_amount) = env.storage().persistent().get::<_, i128>(&old_max_key) {
+            let new_max_key = DataKey::MaxTip(new_jar_id.clone());
+            env.storage().persistent().set(&new_max_key, &max_amount);
+            env.storage()
+                .persistent()
+                .extend_ttl(&new_max_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+            env.storage().persistent().remove(&old_max_key);
+        }
+        // Move the default-token-only flag (#313) so it survives a rename.
+        let old_flag_key = DataKey::DefaultTokenOnly(jar_id.clone());
+        if let Some(flag) = env.storage().persistent().get::<_, bool>(&old_flag_key) {
+            let new_flag_key = DataKey::DefaultTokenOnly(new_jar_id.clone());
+            env.storage().persistent().set(&new_flag_key, &flag);
+            env.storage().persistent().extend_ttl(
+                &new_flag_key,
+                Lifetime::Jar.threshold(),
+                Lifetime::Jar.extend_to(),
+            );
+            env.storage().persistent().remove(&old_flag_key);
         // One list of per-jar keys: PendingRemoval is cleared (a removal is
         // void when splits change); every other entry is moved to the new slug.
         for key in Self::per_jar_keys(&env, &jar_id).iter() {
@@ -1517,7 +1606,7 @@ impl TipSplitter {
                 env.storage().persistent().set(&min_key, &amount);
                 env.storage()
                     .persistent()
-                    .extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+                    .extend_ttl(&min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
             }
             None => {
                 env.storage().persistent().remove(&min_key);
@@ -1545,7 +1634,7 @@ impl TipSplitter {
             .unwrap_or_else(|| panic_with_error!(&env, Error::JarNotFound));
         env.storage()
             .persistent()
-            .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         jar.owner.require_auth();
 
         let max_key = DataKey::MaxTip(jar_id.clone());
@@ -1566,7 +1655,7 @@ impl TipSplitter {
                 env.storage().persistent().set(&max_key, &amount);
                 env.storage()
                     .persistent()
-                    .extend_ttl(&max_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+                    .extend_ttl(&max_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
             }
             None => {
                 env.storage().persistent().remove(&max_key);
@@ -1595,7 +1684,7 @@ impl TipSplitter {
             env.storage().persistent().set(&key, &true);
             env.storage()
                 .persistent()
-                .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+                .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         } else {
             env.storage().persistent().remove(&key);
         }
@@ -1797,6 +1886,9 @@ impl TipSplitter {
                 if amount < min_amount {
                     panic_with_error!(env, Error::BelowMinTipAmount);
                 }
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
             }
             Self::check_max_tip(env, jar_id, amount);
         }
@@ -1806,7 +1898,7 @@ impl TipSplitter {
         // soroban-sdk 22 this also extends the Wasm code entry.
         env.storage()
             .instance()
-            .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_TTL_LEDGERS);
+            .extend_ttl(Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
 
         let client = token::Client::new(env, token_addr);
 
@@ -1907,8 +1999,8 @@ impl TipSplitter {
                     env.storage().persistent().set(&held_key, &updated);
                     env.storage().persistent().extend_ttl(
                         &held_key,
-                        JAR_TTL_THRESHOLD,
-                        JAR_TTL_LEDGERS,
+                        Lifetime::Jar.threshold(),
+                        Lifetime::Jar.extend_to(),
                     );
                     env.events().publish(
                         (symbol_short!("fee_held"), jar_id.clone()),
@@ -1969,8 +2061,8 @@ impl TipSplitter {
                 env.storage().persistent().set(&held_key, &updated);
                 env.storage().persistent().extend_ttl(
                     &held_key,
-                    JAR_TTL_THRESHOLD,
-                    JAR_TTL_LEDGERS,
+                    Lifetime::Jar.threshold(),
+                    Lifetime::Jar.extend_to(),
                 );
                 breakdown.push_back((split.to, share, true));
             }
@@ -2235,7 +2327,7 @@ impl TipSplitter {
         // against outlive the jar they describe rather than archiving first.
         env.storage()
             .persistent()
-            .extend_ttl(&stats_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&stats_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
 
         let supporter_key = Self::supporter_key(env, jar_id, from);
         let supporter_stats = env
@@ -2265,12 +2357,19 @@ impl TipSplitter {
         // than minting on a wrong count.
         env.storage()
             .persistent()
-            .extend_ttl(&supporter_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&supporter_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
     }
 
     /// What the contract holds for `recipient` in `token` (#219).
     pub fn get_held(env: Env, recipient: Address, token: Address) -> i128 {
         let held_key = DataKey::Held(recipient, token);
+        let held: i128 = env.storage().persistent().get(&held_key).unwrap_or(0);
+        if held > 0 {
+            env.storage()
+                .persistent()
+                .extend_ttl(&held_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+        }
+        held
         Self::read_bump::<i128>(&env, &held_key).unwrap_or(0)
     }
 
@@ -2394,10 +2493,10 @@ impl TipSplitter {
         env.storage().persistent().set(&rec_key, &entry);
         env.storage()
             .persistent()
-            .extend_ttl(&rec_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&rec_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         env.storage()
             .persistent()
-            .extend_ttl(&count_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&count_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         // Bind the schedule to this jar, not just to its slug (#222).
         let bound_key = DataKey::RecurringJar(id);
         env.storage()
@@ -2405,7 +2504,7 @@ impl TipSplitter {
             .set(&bound_key, &Self::jar_uid(&env, &jar_id));
         env.storage()
             .persistent()
-            .extend_ttl(&bound_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&bound_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
 
         env.events().publish(
             (symbol_short!("recr_add"), supporter, jar_id.clone()),
@@ -2480,7 +2579,7 @@ impl TipSplitter {
         env.storage().persistent().set(&rec_key, &entry);
         env.storage()
             .persistent()
-            .extend_ttl(&rec_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&rec_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
 
         env.events().publish(
             (symbol_short!("recr_upd"), entry.supporter),
@@ -2502,7 +2601,7 @@ impl TipSplitter {
             .unwrap_or_else(|| panic_with_error!(&env, Error::RecurringNotFound));
         env.storage()
             .persistent()
-            .extend_ttl(&rec_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&rec_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         entry
     }
 
@@ -2550,7 +2649,7 @@ impl TipSplitter {
             }
             env.storage()
                 .persistent()
-                .extend_ttl(&bound_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+                .extend_ttl(&bound_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         }
 
         // Same rule as a direct tip (#93), checked before any state changes:
@@ -2603,7 +2702,7 @@ impl TipSplitter {
         );
         env.storage()
             .persistent()
-            .extend_ttl(&rec_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&rec_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
 
         // The same payout a manual tip of this amount from this supporter
         // would make, drawn from the allowance (#177, #326). The collected
@@ -2659,6 +2758,9 @@ impl TipSplitter {
             if amount < min_amount {
                 panic_with_error!(&env, Error::BelowMinTipAmount);
             }
+            env.storage()
+                .persistent()
+                .extend_ttl(&min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         }
         Self::check_max_tip(&env, &jar_id, amount);
 
@@ -2682,6 +2784,9 @@ impl TipSplitter {
             if amount < min_amount {
                 panic_with_error!(&env, Error::BelowMinTipAmount);
             }
+            env.storage()
+                .persistent()
+                .extend_ttl(&min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         }
         Self::check_max_tip(&env, &jar_id, amount);
         let (_, net) = Self::split_fee(&env, amount);
@@ -2716,6 +2821,9 @@ impl TipSplitter {
             if amount < min_amount {
                 panic_with_error!(&env, Error::BelowMinTipAmount);
             }
+            env.storage()
+                .persistent()
+                .extend_ttl(&min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         }
 
         Self::check_max_tip(&env, &jar_id, amount);
@@ -2752,6 +2860,13 @@ impl TipSplitter {
         Self::load_jar(&env, &jar_id);
 
         let min_key = DataKey::MinTip(jar_id);
+        let min_amount: Option<i128> = env.storage().persistent().get(&min_key);
+        if min_amount.is_some() {
+            env.storage()
+                .persistent()
+                .extend_ttl(&min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+        }
+        min_amount
         Self::read_bump::<i128>(&env, &min_key)
     }
 
@@ -2791,6 +2906,21 @@ impl TipSplitter {
         Self::load_jar(&env, &jar_id);
 
         let key = DataKey::Stats(jar_id);
+        // Bump only when the entry exists: `extend_ttl` loads the entry, so
+        // bumping a key that has never been written fails with a storage error
+        // rather than returning zeros. Same shape as `get_min_tip_amount`.
+        match env.storage().persistent().get::<DataKey, JarStats>(&key) {
+            Some(stats) => {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+                stats
+            }
+            None => JarStats {
+                tip_count: 0,
+                total: 0,
+            },
+        }
         Self::read_bump::<JarStats>(&env, &key).unwrap_or(JarStats {
             tip_count: 0,
             total: 0,
@@ -2820,6 +2950,22 @@ impl TipSplitter {
         Self::load_jar(&env, &jar_id);
 
         let key = Self::supporter_key(&env, &jar_id, &supporter);
+        match env
+            .storage()
+            .persistent()
+            .get::<DataKey, SupporterStats>(&key)
+        {
+            Some(stats) => {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+                stats
+            }
+            None => SupporterStats {
+                tip_count: 0,
+                total: 0,
+            },
+        }
         Self::read_bump::<SupporterStats>(&env, &key).unwrap_or(SupporterStats {
             tip_count: 0,
             total: 0,
@@ -3061,8 +3207,8 @@ impl TipSplitter {
 
     /// Load a jar or fail with `JarNotFound`, extending the jar and its minimum
     /// tip in lockstep (#92). Every jar read goes through here (#327).
-    fn load_jar(env: &Env, jar_id: &String) -> JarRecord {
-        let jar: JarRecord = env
+    fn load_jar(env: &Env, jar_id: &String) -> Jar {
+        let jar: Jar = env
             .storage()
             .persistent()
             .get(&DataKey::Jar(jar_id.clone()))
@@ -3085,7 +3231,7 @@ impl TipSplitter {
         env.storage().persistent().set(&key, &uid);
         env.storage()
             .persistent()
-            .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         uid
     }
 
@@ -3108,7 +3254,7 @@ impl TipSplitter {
         env.storage().persistent().set(&key, jar);
         env.storage()
             .persistent()
-            .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
     }
 
     /// The storage key for `supporter`'s totals against the jar under `jar_id`.
@@ -3136,13 +3282,13 @@ impl TipSplitter {
         let key = DataKey::Jar(jar_id.clone());
         env.storage()
             .persistent()
-            .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
 
         let min_key = DataKey::MinTip(jar_id.clone());
         if env.storage().persistent().has(&min_key) {
             env.storage()
                 .persistent()
-                .extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+                .extend_ttl(&min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
         }
     }
 

@@ -500,7 +500,7 @@ fn create_recurring_rejects_invalid_message() {
 
     let with_nul = String::from_bytes(env, b"monthly\0tip");
     let res = client.try_create_recurring(&supporter, &jar_id, &500, &100, &with_nul);
-    assert_eq!(res, Err(Ok(Error::InvalidMessage.into())));
+    assert_contract_error(&res, Error::InvalidMessage);
 }
 // ---------------------------------------------------------------------------
 // #324 — the jar owner can cancel recurring tips into their jar

@@ -509,7 +509,7 @@ mod views;
 mod wasm_smoke;
 
 use fees::fee_jar;
-pub use helpers::{events_for, jar_with, solo_jar, TestSetup};
+pub use helpers::{assert_contract_error, events_for, jar_with, solo_jar, TestSetup};
 use properties::snapshot_stable;
 
 

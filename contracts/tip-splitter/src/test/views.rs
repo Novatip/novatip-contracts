@@ -168,7 +168,7 @@ fn get_jar_owner_on_missing_jar_fails() {
     let client = TipSplitterClient::new(env, &s.contract);
 
     let res = client.try_get_jar_owner(&String::from_str(env, "@ghost"));
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 /// `transfer_jar_ownership` rewrites the stored owner, so the cheap read must
@@ -332,7 +332,7 @@ fn get_split_count_on_missing_jar_fails() {
     let client = TipSplitterClient::new(env, &s.contract);
 
     let res = client.try_get_split_count(&String::from_str(env, "@ghost"));
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 /// The preview is the payout: the numbers a client shows before signing must
@@ -575,7 +575,7 @@ fn preview_split_on_missing_jar_fails() {
     let client = TipSplitterClient::new(env, &s.contract);
 
     let res = client.try_preview_split(&String::from_str(env, "@ghost"), &100);
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 /// A collaborator's own membership check: a listed recipient gets `true`, an
@@ -706,7 +706,7 @@ fn is_recipient_on_missing_jar_fails() {
 
     let alice = Address::generate(env);
     let res = client.try_is_recipient(&String::from_str(env, "@nope"), &alice);
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 /// `get_limits` exists so clients stop hardcoding the contract's bounds. This
@@ -875,7 +875,7 @@ fn get_min_tip_amount_on_missing_jar_fails() {
 
     let jar_id = String::from_str(env, "@ghost");
     let res = client.try_get_min_tip_amount(&jar_id);
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 #[test]
@@ -903,7 +903,7 @@ fn preview_split_enforces_minimum_tip_amount() {
 
     // Preview below minimum must fail with BelowMinTipAmount
     let res_low = client.try_preview_split(&jar_id, &99_i128);
-    assert_eq!(res_low, Err(Ok(Error::BelowMinTipAmount.into())));
+    assert_contract_error(&res_low, Error::BelowMinTipAmount);
 
     // Preview at exact minimum succeeds
     let res_exact = client.try_preview_split(&jar_id, &100_i128);
@@ -1037,7 +1037,7 @@ fn get_jar_info_matches_the_individual_views() {
     assert_eq!(info.fee_bps, client.get_fee_bps());
 
     let res = client.try_get_jar_info(&String::from_str(env, "@nope"));
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 // ---------------------------------------------------------------------------
 // #167 — per-jar running tip totals
@@ -1190,7 +1190,7 @@ fn get_jar_stats_on_missing_jar_fails() {
     let client = TipSplitterClient::new(env, &s.contract);
 
     let res = client.try_get_jar_stats(&String::from_str(env, "@ghost"));
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 /// The counters are only an authoritative check on the indexer if a tip that
@@ -1428,7 +1428,7 @@ fn get_supporter_stats_on_missing_jar_fails() {
 
     let supporter = Address::generate(env);
     let res = client.try_get_supporter_stats(&String::from_str(env, "@ghost"), &supporter);
-    assert_eq!(res, Err(Ok(Error::JarNotFound.into())));
+    assert_contract_error(&res, Error::JarNotFound);
 }
 
 /// The extra writes #167 asks about are real rent, and the PR has to state
@@ -1773,7 +1773,7 @@ fn jar_exists_is_false_for_rejected_jar_exact_error() {
         ],
     );
     // #140 — assert the specific error, not just is_err()
-    assert_eq!(res, Err(Ok(Error::SplitSumNot100Pct.into())));
+    assert_contract_error(&res, Error::SplitSumNot100Pct);
 }
 
 /// `jar_exists` is the onboarding form's keystroke check, so it must answer

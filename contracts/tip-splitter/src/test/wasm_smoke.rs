@@ -128,7 +128,7 @@ fn wasm_validation_error_splits_empty() {
         &String::from_str(env, "@empty"),
         &Vec::new(env),
     );
-    assert_eq!(result, Err(Ok(wasm::Error::SplitsEmpty.into())));
+    assert_contract_error(&result, wasm::Error::SplitsEmpty);
 }
 
 #[test]
