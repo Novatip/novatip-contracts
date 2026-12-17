@@ -836,12 +836,8 @@ impl TipSplitter {
         if !Self::is_valid_jar_id(&jar_id) {
             panic_with_error!(&env, Error::InvalidJarId);
         }
-        // Issue #94: reject the contract itself or its token as jar owner.
-        let contract_addr = env.current_contract_address();
-        let token_addr: Address = Self::get_token(env.clone());
-        if owner == contract_addr || owner == token_addr {
-            panic_with_error!(&env, Error::InvalidRecipient);
-        }
+        // Issue #94: reject the contract itself or any allowed token as jar owner.
+        Self::require_valid_payee(&env, &owner);
         let key = DataKey::Jar(jar_id.clone());
         if env.storage().persistent().has(&key) {
             panic_with_error!(&env, Error::JarExists);
@@ -938,9 +934,7 @@ impl TipSplitter {
     pub fn change_recipient(env: Env, jar_id: String, old: Address, new: Address) {
         old.require_auth();
         let jar = Self::load_jar(&env, &jar_id);
-        if new == env.current_contract_address() || new == Self::get_token(env.clone()) {
-            panic_with_error!(&env, Error::InvalidRecipient);
-        }
+        Self::require_valid_payee(&env, &new);
         let mut splits = jar.splits.clone();
         let mut index: Option<u32> = None;
         for i in 0..splits.len() {
@@ -1124,23 +1118,7 @@ impl TipSplitter {
             panic_with_error!(&env, Error::RemovalNotReady);
         }
 
-        let mut departed_bps: u32 = 0;
-        let mut remaining: Vec<Split> = Vec::new(&env);
-        for split in jar.splits.iter() {
-            if split.to == pending.recipient {
-                departed_bps = split.bps;
-            } else {
-                remaining.push_back(split);
-            }
-        }
-        let last = remaining.len() - 1;
-        let mut last_split = remaining.get(last).unwrap();
-        last_split.bps = last_split
-            .bps
-            .checked_add(departed_bps)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::SplitSumNot100Pct));
-        remaining.set(last, last_split);
-        Self::validate_splits(&env, &remaining);
+        let remaining = Self::remove_recipient(&env, &jar.splits, &pending.recipient);
 
         env.storage().persistent().remove(&key);
         let split_count = remaining.len();
@@ -1209,15 +1187,11 @@ impl TipSplitter {
             panic_with_error!(&env, Error::SoleRecipient);
         }
         let mut found = false;
-        let mut departed_bps: u32 = 0;
-        let mut remaining: Vec<Split> = Vec::new(&env);
         for i in 0..n {
             let split = old.get(i).unwrap();
             if split.to == recipient {
                 found = true;
-                departed_bps = split.bps;
-            } else {
-                remaining.push_back(split);
+                break;
             }
         }
         if !found {
@@ -1225,20 +1199,7 @@ impl TipSplitter {
         }
 
         // Documented rule: the last remaining entry absorbs the departed share.
-        let last = remaining.len() - 1;
-        let mut last_split = remaining.get(last).unwrap();
-        // `remaining` was built from validated splits (each bps within bounds
-        // and summing to 10 000); after removing one entry and adding its `bps`
-        // to the last, the total is unchanged at 10 000 and no single entry can
-        // exceed 10 000 (all others are >= 1). `checked_add` keeps any
-        // unforeseen overflow a typed error rather than a trap.
-        last_split.bps = last_split
-            .bps
-            .checked_add(departed_bps)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::SplitSumNot100Pct));
-        remaining.set(last, last_split);
-
-        Self::validate_splits(&env, &remaining);
+        let remaining = Self::remove_recipient(&env, &old, &recipient);
         let split_count = remaining.len();
         let new_splits = remaining.clone();
         Self::store_jar(
@@ -1266,12 +1227,8 @@ impl TipSplitter {
 
     pub fn transfer_jar_ownership(env: Env, jar_id: String, new_owner: Address) {
         let jar = Self::load_jar(&env, &jar_id);
-        // Issue #94: reject the contract itself or its token as new owner.
-        let contract_addr = env.current_contract_address();
-        let token_addr: Address = Self::get_token(env.clone());
-        if new_owner == contract_addr || new_owner == token_addr {
-            panic_with_error!(&env, Error::InvalidRecipient);
-        }
+        // Issue #94: reject the contract itself or any allowed token as new owner.
+        Self::require_valid_payee(&env, &new_owner);
         if new_owner == jar.owner {
             panic_with_error!(&env, Error::SameOwner);
         }
@@ -1312,9 +1269,8 @@ impl TipSplitter {
     pub fn admin_recover_jar(env: Env, jar_id: String, new_owner: Address) {
         let admin = Self::require_admin(&env);
         let jar = Self::load_jar(&env, &jar_id);
-        let contract_addr = env.current_contract_address();
-        let token_addr: Address = Self::get_token(env.clone());
-        if new_owner == contract_addr || new_owner == token_addr || new_owner == jar.owner {
+        Self::require_valid_payee(&env, &new_owner);
+        if new_owner == jar.owner {
             panic_with_error!(&env, Error::InvalidRecipient);
         }
 
@@ -1353,29 +1309,10 @@ impl TipSplitter {
             }
         }
 
-        env.storage()
-            .persistent()
-            .remove(&DataKey::Jar(jar_id.clone()));
-        env.storage()
-            .persistent()
-            .remove(&DataKey::Stats(jar_id.clone()));
-        env.storage()
-            .persistent()
-            .remove(&DataKey::MinTip(jar_id.clone()));
-        env.storage()
-            .persistent()
-            .remove(&DataKey::MaxTip(jar_id.clone()));
-        env.storage()
-            .persistent()
-            .remove(&DataKey::DefaultTokenOnly(jar_id.clone()));
-        env.storage()
-            .persistent()
-            .remove(&DataKey::PendingRemoval(jar_id.clone()));
-        // The next jar under this slug is a different jar and starts with no
-        // supporter history (#225).
-        env.storage()
-            .persistent()
-            .remove(&DataKey::JarUid(jar_id.clone()));
+        // One list of per-jar keys drives rename and delete.
+        for key in Self::per_jar_keys(&env, &jar_id).iter() {
+            env.storage().persistent().remove(&key);
+        }
 
         env.events().publish(
             (symbol_short!("jar_del"), jar_id.clone()),
@@ -1520,75 +1457,32 @@ impl TipSplitter {
         // Copy jar to new id
         Self::store_jar(&env, &new_jar_id, &jar);
 
-        // Delete old id
-        env.storage()
-            .persistent()
-            .remove(&DataKey::Jar(jar_id.clone()));
-        env.storage()
-            .persistent()
-            .remove(&DataKey::PendingRemoval(jar_id.clone()));
-
-        // The jar keeps its uid, so its supporter totals follow it to the new
-        // slug and the old slug starts clean when someone registers it (#225).
-        // The jar keeps its uid under the new slug, so a schedule created for the
-        // old slug can no longer be mistaken for one that follows the jar (#222).
-        let old_uid_key = DataKey::JarUid(jar_id.clone());
-        if let Some(uid) = env.storage().persistent().get::<_, u128>(&old_uid_key) {
-            let new_uid_key = DataKey::JarUid(new_jar_id.clone());
-            env.storage().persistent().set(&new_uid_key, &uid);
-            env.storage()
-                .persistent()
-                .extend_ttl(&new_uid_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
-            env.storage().persistent().remove(&old_uid_key);
-        }
-
-        // Move stats too
-        let old_stats_key = DataKey::Stats(jar_id.clone());
-        let new_stats_key = DataKey::Stats(new_jar_id.clone());
-        if let Some(stats) = env
-            .storage()
-            .persistent()
-            .get::<_, JarStats>(&old_stats_key)
-        {
-            env.storage().persistent().set(&new_stats_key, &stats);
-            env.storage().persistent().extend_ttl(
-                &new_stats_key,
-                JAR_TTL_THRESHOLD,
-                JAR_TTL_LEDGERS,
-            );
-            env.storage().persistent().remove(&old_stats_key);
-        }
-
-        // Move min tip if present
-        let old_min_key = DataKey::MinTip(jar_id.clone());
-        let new_min_key = DataKey::MinTip(new_jar_id.clone());
-        if let Some(min_amount) = env.storage().persistent().get::<_, i128>(&old_min_key) {
-            env.storage().persistent().set(&new_min_key, &min_amount);
-            env.storage()
-                .persistent()
-                .extend_ttl(&new_min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
-            env.storage().persistent().remove(&old_min_key);
-        }
-        let old_max_key = DataKey::MaxTip(jar_id.clone());
-        if let Some(max_amount) = env.storage().persistent().get::<_, i128>(&old_max_key) {
-            let new_max_key = DataKey::MaxTip(new_jar_id.clone());
-            env.storage().persistent().set(&new_max_key, &max_amount);
-            env.storage()
-                .persistent()
-                .extend_ttl(&new_max_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
-            env.storage().persistent().remove(&old_max_key);
-        }
-        // Move the default-token-only flag (#313) so it survives a rename.
-        let old_flag_key = DataKey::DefaultTokenOnly(jar_id.clone());
-        if let Some(flag) = env.storage().persistent().get::<_, bool>(&old_flag_key) {
-            let new_flag_key = DataKey::DefaultTokenOnly(new_jar_id.clone());
-            env.storage().persistent().set(&new_flag_key, &flag);
-            env.storage().persistent().extend_ttl(
-                &new_flag_key,
-                JAR_TTL_THRESHOLD,
-                JAR_TTL_LEDGERS,
-            );
-            env.storage().persistent().remove(&old_flag_key);
+        // One list of per-jar keys: PendingRemoval is cleared (a removal is
+        // void when splits change); every other entry is moved to the new slug.
+        for key in Self::per_jar_keys(&env, &jar_id).iter() {
+            let new_key = match key {
+                DataKey::Jar(_) => DataKey::Jar(new_jar_id.clone()),
+                DataKey::Stats(_) => DataKey::Stats(new_jar_id.clone()),
+                DataKey::MinTip(_) => DataKey::MinTip(new_jar_id.clone()),
+                DataKey::MaxTip(_) => DataKey::MaxTip(new_jar_id.clone()),
+                DataKey::DefaultTokenOnly(_) => DataKey::DefaultTokenOnly(new_jar_id.clone()),
+                DataKey::PendingRemoval(_) => {
+                    env.storage().persistent().remove(&key);
+                    continue;
+                }
+                DataKey::JarUid(_) => DataKey::JarUid(new_jar_id.clone()),
+                _ => continue,
+            };
+            match key {
+                DataKey::Jar(_) => env.storage().persistent().remove(&key),
+                DataKey::JarUid(_) => Self::move_key::<u128>(&env, &key, &new_key),
+                DataKey::Stats(_) => Self::move_key::<JarStats>(&env, &key, &new_key),
+                DataKey::MinTip(_) | DataKey::MaxTip(_) => {
+                    Self::move_key::<i128>(&env, &key, &new_key)
+                }
+                DataKey::DefaultTokenOnly(_) => Self::move_key::<bool>(&env, &key, &new_key),
+                _ => {}
+            }
         }
 
         env.events().publish(
@@ -1899,13 +1793,10 @@ impl TipSplitter {
         // Enforce optional per-jar minimum tip amount if configured
         let min_key = DataKey::MinTip(jar_id.clone());
         if enforce_min {
-            if let Some(min_amount) = env.storage().persistent().get::<DataKey, i128>(&min_key) {
+            if let Some(min_amount) = Self::read_bump::<i128>(env, &min_key) {
                 if amount < min_amount {
                     panic_with_error!(env, Error::BelowMinTipAmount);
                 }
-                env.storage()
-                    .persistent()
-                    .extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
             }
             Self::check_max_tip(env, jar_id, amount);
         }
@@ -2233,9 +2124,7 @@ impl TipSplitter {
         let admin = Self::require_admin(&env);
         match &recipient {
             Some(r) => {
-                if *r == env.current_contract_address() || *r == Self::get_token(env.clone()) {
-                    panic_with_error!(&env, Error::InvalidRecipient);
-                }
+                Self::require_valid_payee(&env, r);
                 env.storage().instance().set(&DataKey::FeeRecipient, r);
             }
             None => env.storage().instance().remove(&DataKey::FeeRecipient),
@@ -2382,13 +2271,7 @@ impl TipSplitter {
     /// What the contract holds for `recipient` in `token` (#219).
     pub fn get_held(env: Env, recipient: Address, token: Address) -> i128 {
         let held_key = DataKey::Held(recipient, token);
-        let held: i128 = env.storage().persistent().get(&held_key).unwrap_or(0);
-        if held > 0 {
-            env.storage()
-                .persistent()
-                .extend_ttl(&held_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
-        }
-        held
+        Self::read_bump::<i128>(&env, &held_key).unwrap_or(0)
     }
 
     /// Pay `recipient` what is held for them in `token` only (#219).
@@ -2426,9 +2309,7 @@ impl TipSplitter {
         recipient.require_auth();
         let contract_addr = env.current_contract_address();
         let token_addr: Address = Self::get_token(env.clone());
-        if to == contract_addr || to == token_addr {
-            panic_with_error!(&env, Error::InvalidRecipient);
-        }
+        Self::require_valid_payee(&env, &to);
         let held_key = DataKey::Held(recipient.clone(), token_addr.clone());
         let held: i128 = env.storage().persistent().get(&held_key).unwrap_or(0);
         if held <= 0 {
@@ -2774,13 +2655,10 @@ impl TipSplitter {
         }
 
         let min_key = DataKey::MinTip(jar_id.clone());
-        if let Some(min_amount) = env.storage().persistent().get::<DataKey, i128>(&min_key) {
+        if let Some(min_amount) = Self::read_bump::<i128>(&env, &min_key) {
             if amount < min_amount {
                 panic_with_error!(&env, Error::BelowMinTipAmount);
             }
-            env.storage()
-                .persistent()
-                .extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
         }
         Self::check_max_tip(&env, &jar_id, amount);
 
@@ -2800,13 +2678,10 @@ impl TipSplitter {
             panic_with_error!(&env, Error::JarPaused);
         }
         let min_key = DataKey::MinTip(jar_id.clone());
-        if let Some(min_amount) = env.storage().persistent().get::<DataKey, i128>(&min_key) {
+        if let Some(min_amount) = Self::read_bump::<i128>(&env, &min_key) {
             if amount < min_amount {
                 panic_with_error!(&env, Error::BelowMinTipAmount);
             }
-            env.storage()
-                .persistent()
-                .extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
         }
         Self::check_max_tip(&env, &jar_id, amount);
         let (_, net) = Self::split_fee(&env, amount);
@@ -2837,13 +2712,10 @@ impl TipSplitter {
         }
 
         let min_key = DataKey::MinTip(jar_id.clone());
-        if let Some(min_amount) = env.storage().persistent().get::<DataKey, i128>(&min_key) {
+        if let Some(min_amount) = Self::read_bump::<i128>(&env, &min_key) {
             if amount < min_amount {
                 panic_with_error!(&env, Error::BelowMinTipAmount);
             }
-            env.storage()
-                .persistent()
-                .extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
         }
 
         Self::check_max_tip(&env, &jar_id, amount);
@@ -2880,13 +2752,7 @@ impl TipSplitter {
         Self::load_jar(&env, &jar_id);
 
         let min_key = DataKey::MinTip(jar_id);
-        let min_amount: Option<i128> = env.storage().persistent().get(&min_key);
-        if min_amount.is_some() {
-            env.storage()
-                .persistent()
-                .extend_ttl(&min_key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
-        }
-        min_amount
+        Self::read_bump::<i128>(&env, &min_key)
     }
 
     pub fn get_min_accepted_tip(env: Env, jar_id: String) -> i128 {
@@ -2925,21 +2791,10 @@ impl TipSplitter {
         Self::load_jar(&env, &jar_id);
 
         let key = DataKey::Stats(jar_id);
-        // Bump only when the entry exists: `extend_ttl` loads the entry, so
-        // bumping a key that has never been written fails with a storage error
-        // rather than returning zeros. Same shape as `get_min_tip_amount`.
-        match env.storage().persistent().get::<DataKey, JarStats>(&key) {
-            Some(stats) => {
-                env.storage()
-                    .persistent()
-                    .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
-                stats
-            }
-            None => JarStats {
-                tip_count: 0,
-                total: 0,
-            },
-        }
+        Self::read_bump::<JarStats>(&env, &key).unwrap_or(JarStats {
+            tip_count: 0,
+            total: 0,
+        })
     }
 
     /// `get_jar`, `get_min_tip_amount`, `get_min_accepted_tip`,
@@ -2965,22 +2820,10 @@ impl TipSplitter {
         Self::load_jar(&env, &jar_id);
 
         let key = Self::supporter_key(&env, &jar_id, &supporter);
-        match env
-            .storage()
-            .persistent()
-            .get::<DataKey, SupporterStats>(&key)
-        {
-            Some(stats) => {
-                env.storage()
-                    .persistent()
-                    .extend_ttl(&key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
-                stats
-            }
-            None => SupporterStats {
-                tip_count: 0,
-                total: 0,
-            },
-        }
+        Self::read_bump::<SupporterStats>(&env, &key).unwrap_or(SupporterStats {
+            tip_count: 0,
+            total: 0,
+        })
     }
 
     pub fn version(_env: Env) -> u32 {
@@ -3140,6 +2983,82 @@ impl TipSplitter {
         shares
     }
 
+    /// Read a persistent entry and, when present, extend its TTL.
+    fn read_bump<T>(env: &Env, key: &DataKey) -> Option<T>
+    where
+        T: soroban_sdk::TryFromVal<Env, Val>,
+    {
+        let value = env.storage().persistent().get(key);
+        if value.is_some() {
+            env.storage()
+                .persistent()
+                .extend_ttl(key, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+        }
+        value
+    }
+
+    /// Reject the contract itself or any allowed token as a payee.
+    fn require_valid_payee(env: &Env, addr: &Address) {
+        if *addr == env.current_contract_address()
+            || env.storage().instance().has(&DataKey::AllowedToken(addr.clone()))
+        {
+            panic_with_error!(env, Error::InvalidRecipient);
+        }
+    }
+
+    /// Remove `who` from `splits`, giving their bps to the last remaining entry.
+    fn remove_recipient(env: &Env, splits: &Vec<Split>, who: &Address) -> Vec<Split> {
+        let mut departed_bps: u32 = 0;
+        let mut remaining: Vec<Split> = Vec::new(env);
+        for split in splits.iter() {
+            if split.to == *who {
+                departed_bps = split.bps;
+            } else {
+                remaining.push_back(split);
+            }
+        }
+        let last = remaining.len() - 1;
+        let mut last_split = remaining.get(last).unwrap();
+        last_split.bps = last_split
+            .bps
+            .checked_add(departed_bps)
+            .unwrap_or_else(|| panic_with_error!(env, Error::SplitSumNot100Pct));
+        remaining.set(last, last_split);
+        Self::validate_splits(env, &remaining);
+        remaining
+    }
+
+    /// Move a persistent entry from `old` to `new`, keeping the jar TTL policy.
+    fn move_key<T>(env: &Env, old: &DataKey, new: &DataKey)
+    where
+        T: soroban_sdk::TryFromVal<Env, Val>,
+    {
+        if let Some(value) = env.storage().persistent().get::<_, T>(old) {
+            env.storage().persistent().set(new, &value);
+            env.storage()
+                .persistent()
+                .extend_ttl(new, JAR_TTL_THRESHOLD, JAR_TTL_LEDGERS);
+            env.storage().persistent().remove(old);
+        }
+    }
+
+    /// Every persistent key scoped to one jar slug. `rename_jar` and
+    /// `delete_jar` both walk this list, so a new per-jar key is added here only.
+    fn per_jar_keys(env: &Env, jar_id: &String) -> Vec<DataKey> {
+        Vec::from_array(
+            env,
+            [
+                DataKey::Jar(jar_id.clone()),
+                DataKey::Stats(jar_id.clone()),
+                DataKey::MinTip(jar_id.clone()),
+                DataKey::MaxTip(jar_id.clone()),
+                DataKey::DefaultTokenOnly(jar_id.clone()),
+                DataKey::PendingRemoval(jar_id.clone()),
+                DataKey::JarUid(jar_id.clone()),
+            ],
+        )
+    }
+
     /// Load a jar or fail with `JarNotFound`, extending the jar and its minimum
     /// tip in lockstep (#92). Every jar read goes through here (#327).
     fn load_jar(env: &Env, jar_id: &String) -> JarRecord {
@@ -3278,9 +3197,6 @@ impl TipSplitter {
         // Funds sent to either address are locked forever — the contract has no
         // withdrawal function for tips, and the token contract cannot receive
         // transfers meant for end users.
-        let contract_addr = env.current_contract_address();
-        let token_addr: Address = Self::get_token(env.clone());
-
         let mut total: u32 = 0;
         let mut seen: Vec<Address> = Vec::new(env);
         for i in 0..n {
@@ -3289,10 +3205,8 @@ impl TipSplitter {
             if bps == 0 || bps > BPS_DENOM {
                 panic_with_error!(env, Error::SplitOutOfRange);
             }
-            // Reject contract or token address as recipient (#94).
-            if split.to == contract_addr || split.to == token_addr {
-                panic_with_error!(env, Error::InvalidRecipient);
-            }
+            // Reject contract or any allowed token as recipient (#94).
+            Self::require_valid_payee(env, &split.to);
             // `checked_add` rather than `+=`: `bps` is caller-supplied, and an
             // overflow must surface as the same typed `SplitSumNot100Pct` every
             // other rejection returns, not as an opaque wasm trap. The bound
