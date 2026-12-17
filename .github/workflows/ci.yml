@@ -58,6 +58,49 @@ jobs:
       - name: Check public interface snapshot (#134)
         run: ./scripts/check-interface.sh
 
+  # Pedantic clippy in warn mode: posts warning counts per lint to the job
+  # summary so contributors can pick lints to fix. continue-on-error keeps it
+  # non-blocking; lints that reach zero can later be denied.
+  clippy-pedantic-report:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Show toolchain
+        run: rustup show
+
+      - name: Pedantic clippy warn report
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --all-targets --message-format=json -- -W clippy::pedantic \
+            2>/dev/null \
+            | python3 -c '
+          import json, sys, collections
+          counts = collections.Counter()
+          for line in sys.stdin:
+              try:
+                  msg = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if msg.get("reason") != "compiler-message":
+                  continue
+              m = msg.get("message") or {}
+              code = (m.get("code") or {}).get("code") or ""
+              if code.startswith("clippy::"):
+                  counts[code] += 1
+          with open("clippy-pedantic.md", "w") as out:
+              out.write("### Pedantic clippy warnings\n\n")
+              out.write("| Lint | Count |\n|---|---:|\n")
+              for lint, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+                  out.write(f"| `{lint}` | {n} |\n")
+              if not counts:
+                  out.write("| (none) | 0 |\n")
+          total = sum(counts.values())
+          print(f"Pedantic warnings: {total}")
+          '
+          cat clippy-pedantic.md >> "${GITHUB_STEP_SUMMARY}"
+
   msrv-sync:
     runs-on: ubuntu-latest
     steps:
