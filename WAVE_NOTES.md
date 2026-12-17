@@ -1,5 +1,6 @@
 # Wave close-out
 
+471, 470, 469, 468
 483, 482, 481, 480
 475, 474, 473, 472
 # Assigned issues scoped as non-quick
