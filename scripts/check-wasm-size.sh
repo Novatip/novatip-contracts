@@ -9,25 +9,37 @@ set -euo pipefail
 #
 # Usage: ./scripts/check-wasm-size.sh [path/to/tip_splitter.wasm]
 
-# Hard ceiling for the unoptimized release wasm, in bytes.
+# Hard ceiling for the artifact `stellar contract build` produces — the same
+# wasm the deploy script ships (#131).
 #
-# The contract builds to roughly 18 KiB today, so 64 KiB leaves well
-# over 3x headroom: ordinary feature work and a new dependency or two
-# will not trip it, and only a genuine regression — a heavyweight dep
-# pulled in by accident, or `opt-level`/`lto` silently dropping out of
-# the release profile — pushes the artifact past it.
+# This was 24 KiB when the contract built to ~15 KiB. Feature growth took it
+# to ~65 KiB and the ceiling was temporarily raised to 128 KiB to unblock main.
+# The spec was carrying every Rust doc comment plus two unused exported types;
+# stripping those brought the artifact to ~34 KiB (#329). The ceiling is now
+# the new size plus ~25%, enough room for ordinary changes while still catching
+# a heavyweight dependency or profile regression.
 #
-# This measures the raw `cargo build` output, not the `stellar
-# contract optimize` artifact that actually gets uploaded, so it is a
-# deliberately loose upper bound rather than a cost estimate. If
-# optimization moves into CI, point the check at the optimized file
-# and lower this number to match.
+# Wave 4 features (jar uids, recovery, per-token held balances, the token
+# decimals probe) took it to ~51 KiB; the ceiling is that plus ~25% again.
+# Shrinking it back is tracked as its own issue.
 #
-# Raising it is fine when the growth is understood and intentional —
-# the point is that the bump shows up in a diff and gets a reason.
+# Raising it is fine when the growth is understood and intentional — the point
+# is that the bump shows up in a diff and gets a reason.
 MAX_WASM_BYTES="${MAX_WASM_BYTES:-65536}"
 
-WASM="${1:-target/wasm32-unknown-unknown/release/tip_splitter.wasm}"
+# Prefer the stellar-contract-build artifact (wasm32v1-none). Fall back to a
+# path argument for local use.
+WASM="${1:-}"
+if [ -z "$WASM" ]; then
+  for candidate in \
+    target/wasm32v1-none/release/tip_splitter.wasm \
+    target/wasm32v1-none/release/tip_splitter.optimized.wasm \
+    target/wasm32-unknown-unknown/release/tip_splitter.wasm
+  do
+    if [ -f "$candidate" ]; then WASM="$candidate"; break; fi
+  done
+fi
+WASM="${WASM:-target/wasm32v1-none/release/tip_splitter.wasm}"
 if [ ! -f "$WASM" ]; then
   echo "error: expected wasm at $WASM but it was not built" >&2
   exit 1

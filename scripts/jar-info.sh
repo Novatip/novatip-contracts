@@ -15,7 +15,7 @@ set -euo pipefail
 #
 # Required env (see .env.example):
 #   NETWORK, SOURCE, SLUG
-#   CONTRACT_ID  (optional; defaults to the contents of .contract-id)
+#   CONTRACT_ID  (optional; defaults to .contract-id.<NETWORK>)
 #   AMOUNT       (optional) tip size in stroops to preview
 #
 # Usage:  ./scripts/jar-info.sh
@@ -24,7 +24,7 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 
 require_env NETWORK SOURCE SLUG
-CONTRACT_ID="${CONTRACT_ID:-$(cat .contract-id)}"
+require_contract_id
 
 invoke() {
   stellar contract invoke \
@@ -60,15 +60,25 @@ else
   echo "  minimum tip: ${MIN_TIP} stroops"
 fi
 
-echo "  recipients:"
+echo "  recipients ($(jq -r '.splits | length' <<<"${JAR}}"):"
 jq -r '.splits[] | "    - \(.to)  (\(.bps / 100)%)"' <<<"${JAR}"
+echo "  total percentage: $(jq -r '[.splits[].bps] | add / 100' <<<"${JAR}")%"
+
+if ! JAR_STATE=$(invoke get_jar_state --jar_id "${SLUG}" 2>&1); then
+  echo "error: reading the jar state failed:" >&2
+  echo "${JAR_STATE}" >&2
+  exit 1
+fi
+LOCKED=$(jq -r '.locked' <<<"${JAR_STATE}")
+PAUSED=$(jq -r '.paused' <<<"${JAR_STATE}")
+echo "  state: locked=$([ "${LOCKED}" = "true" ] && echo "yes" || echo "no"), paused=$([ "${PAUSED}" = "true" ] && echo "yes" || echo "no")"
 
 if [ -n "${AMOUNT:-}" ]; then
   if ! PREVIEW=$(invoke preview_split --jar_id "${SLUG}" --amount "${AMOUNT}" 2>&1); then
     if grep -q 'Error(Contract, #13)' <<<"${PREVIEW}"; then
       echo "error: a tip of ${AMOUNT} is below ${SLUG}'s minimum — nothing to preview" >&2
     elif grep -q 'Error(Contract, #5)' <<<"${PREVIEW}"; then
-      echo "error: preview_split rejected the amount ${AMOUNT} (InvalidAmount: too small to split, or overflow)" >&2
+      echo "error: preview_split rejected the amount ${AMOUNT} (SplitAmountTooSmall or AmountOverflow: too small to split, or overflow)" >&2
     else
       echo "error: previewing the tip failed:" >&2
       echo "${PREVIEW}" >&2

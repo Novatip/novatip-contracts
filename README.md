@@ -19,6 +19,7 @@ See [`docs/CONTRACT.md`](./docs/CONTRACT.md) for the full `tip-splitter` interfa
 ## Quick start
 
 ```bash
+# Requires Stellar CLI 27.1.0 or newer (`stellar version`)
 # One-time: the Stellar CLI builds contracts for this target
 rustup target add wasm32v1-none
 
@@ -38,45 +39,124 @@ make test
 Everything under [`scripts/`](./scripts) reads the same environment variables
 (see [`.env.example`](./.env.example)) and signs with a configured Stellar CLI
 identity. `CONTRACT_ID` is optional for every script that needs it: it falls
-back to the `.contract-id` file `deploy.sh` writes.
+back to the `.contract-id.<NETWORK>` file `deploy.sh` writes.
 
 Load your environment once per shell, then run whichever script you need:
 
 ```bash
 set -a; source .env; set +a
 
-./scripts/deploy.sh          # build, optimize, deploy; writes .contract-id
+./scripts/deploy.sh          # build (optimized), deploy; writes .contract-id.<NETWORK>
 ./scripts/create-jar.sh      # register a jar (RECIPIENT or SPLITS)
+./scripts/tip.sh             # send AMOUNT of the jar's token to every recipient
 ./scripts/transfer-jar.sh    # hand a jar to NEW_OWNER
 ./scripts/set-min-tip.sh     # set a jar's minimum tip, or clear it
+./scripts/set-fee.sh         # set the protocol fee (default 100 bps = 1%)
+./scripts/set-hook.sh        # set or clear the post-tip hook contract
+./scripts/set-registrar.sh   # set or clear the jar-creation registrar
+./scripts/pause-jar.sh       # pause or resume tipping (PAUSED=true|false)
+./scripts/lock-splits.sh     # lock splits, or print the multisigner unlock flow
+./scripts/leave-jar.sh       # remove SOURCE from a jar's recipient splits
+./scripts/rename-jar.sh      # rename a jar (SLUG -> NEW_SLUG)
+./scripts/delete-jar.sh      # delete a jar after typing its slug to confirm
+./scripts/recurring.sh       # create, show, cancel or collect recurring tips
+./scripts/upgrade.sh         # upload a wasm and upgrade the deployed contract
+./scripts/withdraw-held.sh   # release a recipient's escrowed share
+./scripts/allowlist.sh       # allow, disallow or check a token (ACTION=...)
+./scripts/pause-contract.sh  # pause, resume or inspect contract tipping
+./scripts/transfer-admin.sh  # hand admin control to a verified account
 ```
 
 | Script | Needs | Notes |
 |--------|-------|-------|
-| `deploy.sh` | `NETWORK`, `SOURCE`, `ADMIN`, `USDC_TOKEN` | Prints and saves the deployed contract id |
+| `deploy.sh` | `NETWORK`, `SOURCE`, `ADMIN`, `USDC_TOKEN` | Prints and saves the deployed contract id to `.contract-id.<NETWORK>` |
 | `create-jar.sh` | `NETWORK`, `SOURCE`, `OWNER`, `SLUG`, and `RECIPIENT` or `SPLITS` | `SPLITS` is validated locally (1–20 recipients, bps summing to 10000) before any call |
+| `tip.sh` | `NETWORK`, `SOURCE`, `JAR_ID`, `AMOUNT`, and optionally `FROM`, `MESSAGE`, `REFERENCE`, `TOKEN` | `tip` takes the tipper and the message text as arguments; `FROM` defaults to `SOURCE` (only the submitting identity can sign) and `MESSAGE` to a placeholder, since the CLI rejects an empty message. `REFERENCE` (64 hex chars) routes via `tip_with_ref`, and `TOKEN` (`C...`) routes via `tip_in_token` |
 | `transfer-jar.sh` | `NETWORK`, `SOURCE`, `SLUG`, `NEW_OWNER` | Reads and prints the jar's current owner first, so a wrong `SOURCE` or contract is visible before the hand-over |
 | `set-min-tip.sh` | `NETWORK`, `SOURCE`, `SLUG`, and optionally `MIN_TIP` | `MIN_TIP` is a positive integer in the token's smallest unit. Unset or `none` **clears** the minimum — which means invoking without the `--min_amount` flag at all, the only way to send `Option::None`. Zero, negative and non-numeric values are rejected locally |
+| `set-fee.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `FEE_BPS` | Sets the protocol fee taken from every tip before the split. `FEE_BPS` defaults to `100` (1%); `0` turns the fee off; above `500` (5%) is rejected locally and by the contract. Reads the value back |
+| `set-hook.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `HOOK` | Sets the post-tip hook contract (`C...`) or clears it when `HOOK` is unset or `none` (omitting `--hook` to pass `Option::None`). Reads `get_tip_hook` back |
+| `set-registrar.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `REGISTRAR` | Sets the jar registrar (`G...` or `C...`) or clears it when `REGISTRAR` is unset or `none` (omitting `--registrar` to pass `Option::None`). Reads `get_registrar` back |
+| `pause-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `PAUSED=true|false` | Pauses or resumes tipping and reads the resulting state back |
+| `lock-splits.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `ACTION=lock|unlock` | Locks splits and verifies the state. Unlock requires the owner and every current recipient to sign; `ACTION=unlock` prints build, signing, and submission instructions without submitting an incomplete transaction |
+| `leave-jar.sh` | `NETWORK`, `SOURCE` (the recipient), `SLUG`, and optionally `RECIPIENT` | Defaults `RECIPIENT` to the source identity address, checks membership, and prints splits before and after leaving |
+| `rename-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `NEW_SLUG` | Validates `NEW_SLUG` with the contract's canonical slug rule, fails early if it is taken, and reads the jar back under the new slug |
+| `delete-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, and optionally `YES=1` | Prints the jar and its totals, requires typing the slug to confirm (skipped with `YES=1`), deletes it, and confirms `jar_exists` is false |
+| `recurring.sh` | `NETWORK`, `SOURCE`, and a subcommand: `create` (`SLUG`, `AMOUNT`, `PERIOD_LEDGERS`), `show` / `cancel` / `collect` (`ID`) | `create` prints the token `approve` command with the tip splitter as spender and an expiration ledger; `collect` explains `NotDue` with the schedule's next due ledger; every call validates input locally and reads the result back |
+| `upgrade.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `WASM`, `CONFIRM_MAINNET=1` | Builds this checkout or takes `WASM`, uploads it, checks the returned hash, requires a typed confirmation on mainnet, calls `upgrade`, verifies the deployed wasm hash, and prints `version()` before and after |
+| `withdraw-held.sh` | `NETWORK`, `SOURCE` (the recipient), `RECIPIENT`, `USDC_TOKEN` | Prints `get_held`, exits cleanly when it is zero, reuses `trustline.sh --check` to warn on a missing trustline, and reads the balance back after withdrawing |
+| `allowlist.sh` | `NETWORK`, `SOURCE` (the contract admin), `TOKEN`, `ACTION=allow|disallow|check` | Refuses to disallow the default token locally (`CannotDisallowDefault`), and reads `is_token_allowed` back after allow/disallow |
+| `pause-contract.sh` | `NETWORK`, `SOURCE` (the contract admin), `ACTION=pause|resume|status` | Prints `is_paused` before and after the call and reminds the operator which tip entry points are blocked |
+| `transfer-admin.sh` | `NETWORK`, `SOURCE` (the current admin), `NEW_ADMIN` | Resolves `NEW_ADMIN` via `stellar keys` and Horizon, requires typing the address unless `YES=1`, and reads `get_admin` back after the transfer |
+
+`ACTION` is shared by `lock-splits.sh`, `allowlist.sh` and `pause-contract.sh`;
+set it per invocation rather than relying on one value in `.env`.
 
 `set-min-tip.sh` reads the value back afterwards, since the CLI prints nothing
 on success and clearing a jar that already had no floor is a silent no-op.
 
+### Create and read a multi-recipient jar on testnet
+
+This example uses the currently deployed testnet contract, which supports
+`create_jar` and `get_jar`. Use a funded testnet identity, choose a jar slug
+that is not already taken, and replace the two recipient addresses with valid
+testnet accounts. The recipient shares must add up to exactly 10,000 basis
+points (100%): Alice receives 65% and Bob receives 35%.
+
+```bash
+CONTRACT_ID=CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL
+SOURCE=your-funded-testnet-identity
+OWNER=$(stellar keys address "$SOURCE")
+ALICE=G... # replace with Alice's testnet address
+BOB=G...   # replace with Bob's testnet address
+SLUG=@multi-split-demo # choose an unused slug
+SPLITS="[{\"to\":\"$ALICE\",\"bps\":6500},{\"to\":\"$BOB\",\"bps\":3500}]"
+
+stellar contract invoke --id "$CONTRACT_ID" --source "$SOURCE" --network testnet -- \
+  create_jar --owner "$OWNER" --jar_id "$SLUG" --splits "$SPLITS"
+
+stellar contract invoke --id "$CONTRACT_ID" --source "$SOURCE" --network testnet -- \
+  get_jar --jar_id "$SLUG"
+```
+
+The read returns the stored owner and two splits in order: Alice at `6500` bps
+and Bob at `3500` bps, with `locked: false` and `paused: false` for a newly
+created jar. The contract validates the 10,000-bps total when creating the jar.
+
 ## Tech
 
 - [Rust](https://www.rust-lang.org/) + [Soroban SDK](https://developers.stellar.org/docs/build/smart-contracts)
-- [Stellar CLI](https://developers.stellar.org/docs/tools/cli) for build & deploy
+- [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 27.1.0+ for build & deploy
 - Tips settle in **USDC** (Stellar Asset Contract)
 
 ## Network Deployments
 
-| Network | Contract ID | Status |
-|---------|-------------|--------|
-| Testnet | [`CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL`](https://stellar.expert/explorer/testnet/contract/CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL) | live |
-| Mainnet | coming soon | pending audit |
+| Network | Contract ID | Source Commit | Status |
+|---------|-------------|---------------|--------|
+| Testnet | [`CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL`](https://stellar.expert/explorer/testnet/contract/CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL) | pre-`main` (older interface) | live, behind `main` |
+| Mainnet | coming soon | — | pending audit |
 
-The testnet deployment settles in the testnet USDC SAC below, and carries a
-`@demo` jar splitting 70/30 between two accounts for anyone wanting to try the
-read methods without deploying their own.
+> **Testnet deployment is behind `main`.** Its deployed interface predates most
+> of the functions and event payloads documented in
+> [`docs/CONTRACT.md`](./docs/CONTRACT.md), including `version()` (calling
+> `version()` against the testnet contract fails because the function does not
+> exist on that deployment).
+>
+> Instead of relying on a static function count or missing-function list, compare
+> the live testnet contract with [`docs/CONTRACT.md`](./docs/CONTRACT.md) (or a
+> local build's [`contracts/tip-splitter/interface.json`](./contracts/tip-splitter/interface.json))
+> directly:
+> ```bash
+> stellar contract info interface --id CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL --network testnet
+> stellar contract info meta --id CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL --network testnet
+> ```
+>
+> To verify a deployment matches a local build, run
+> `./scripts/verify-deployment.sh` (see issue #128).
+
+The testnet deployment settles in the testnet USDC SAC below. The `@demo` jar
+mentioned in earlier revisions may no longer be present — verify with
+`get_jar` before relying on it.
 
 USDC Stellar Asset Contract addresses:
 

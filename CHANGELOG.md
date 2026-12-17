@@ -4,289 +4,112 @@ All notable changes to `novatip-contracts` are documented here.
 
 ## [Unreleased]
 
-### Added
-- `version() -> u32` returns `INTERFACE_VERSION`, a compile-time constant that
-  is bumped whenever the public interface changes shape (#169). A client that
-  knows only a contract id can now ask which build it is talking to instead of
-  discovering a mismatch when an event fails to decode. It reads no storage, so
-  it works against a contract that has no jars. Initial value `1`
-- `get_jar_stats(jar_id) -> JarStats { tip_count, total }` and
-  `get_supporter_stats(jar_id, supporter) -> SupporterStats` report tip totals
-  kept on-chain, bumped inside the tip that pays out (#167, #168). The jar
-  counters give an authoritative figure to compare the indexer against —
-  `planBatch` skips any ledger that returns a full page of events, and an event
-  older than the RPC's retention window can never be backfilled, so a missed
-  tip previously lowered a creator's totals with nothing to contradict it. The
-  supporter counters are the data the planned `supporter_badge` contract needs
-  to verify a milestone without trusting an off-chain service. Both read zeros
-  for a jar or address that has not been tipped, and `JarNotFound` for a free
-  slug
-- `allow_token(token)` / `disallow_token(token)`, `is_token_allowed(token)`,
-  and `tip_in_token(from, jar_id, token, amount, message)` (#170). The admin
-  manages an allowlist of assets tips may be paid in, so a supporter holding
-  EURC no longer has to swap into the deploy-time token first. The allowlist is
-  checked before any transfer, so an unlisted token fails with
-  `TokenNotAllowed` and moves nothing; the split arithmetic is shared with
-  `tip`, so an EURC tip of 100 pays 70/30 exactly as a USDC tip of 100 does.
-  `tip` itself is unchanged — it settles in `get_token()`, which the
-  constructor allowlists — so existing integrations keep working.
-  `disallow_token` refuses the default token with `CannotDisallowDefault`
-- Error codes 14 `TokenNotAllowed`, 15 `CannotDisallowDefault` and 16
-  `StatsOverflow`, appended so existing codes keep their values
+### Fixed
 
-### Changed (breaking: event payload)
-- The `tip` event's data tuple gained a fifth element, `token: Address`, naming
-  the asset the tip was paid in. Without it an indexer cannot tell 10 USDC from
-  10 XLM, and a jar tipped in two assets would have its totals summed across
-  them as one currency. `decodeTipEvent` in `@novatip/sdk` and the backend
-  indexer must accept the fifth element before reading events from a contract
-  built from this version; the first four keep their positions and meaning, so
-  a consumer ignoring trailing elements is unaffected. `version()` is how a
-  client detects this in advance
+- `main` compiles again. Merges of #219–#239 left an unclosed brace in `collect_recurring`, a duplicate `DataKey::Held` variant, a duplicate `assign_jar_uid` helper (and `create_jar` calling it twice, burning two uids per jar), and an `Error` enum with `NotAuthorized` defined three times and `InvalidToken` sharing its number 44. `NotAuthorized` stays 44, as documented and pinned; `InvalidToken` is appended as **49**. `version()` is now `15`.
+- `Jar.splits` is published as `Vec<Split>` again. A storage-alias refactor had renamed its element type to `CompactSplit` in the contract spec, a type the spec never defines, which breaks generated bindings. The stored data is unchanged.
+- Supporter totals are keyed by an internal jar uid instead of the reusable slug: after `delete_jar` plus `create_jar` the new jar starts with no supporter history, and `rename_jar` moves the totals with the jar. Jars created before this change keep their slug-keyed totals (#225).
+- `rename_jar` requires the registrar's co-signature over `(new_jar_id, owner)` while a registrar is set, closing the squatting gap `create_jar` already guarded (#224).
+- `delete_jar` on a locked jar needs authorization from every current recipient, like `unlock_splits`, so a lock cannot be bypassed by deleting and re-creating the jar (#223).
+- `collect_recurring` fails with `ContractPaused` while the contract is paused and `JarPaused` while the jar is paused, before any state change, so `next_due_ledger` is unchanged and the same call works after the pause is lifted (#220).
+- A protocol fee the payee cannot receive is escrowed for them instead of failing the tip or recurring collection; the payee collects it with `withdraw_held` and a `fee_held` event records it. `version()` is now `14` (#226).
+- Recurring schedules are bound to the jar's internal uid: after `delete_jar` plus `create_jar` on the same slug, or a `rename_jar` followed by someone claiming the old slug, `collect_recurring` fails with the new `JarChanged` (48) and moves no funds. `version()` is now `13` (#222).
+- `create_recurring` and `collect_recurring` reject a plan that moves no funds with `NoFundsMoved`, so a supporter who is a jar's only recipient can no longer inflate totals, sequence numbers and `tip` events (#221).
+- Held balances are keyed by `(recipient, token)`: `get_held` and `withdraw_held` take the token, `withdraw_held` pays only that token's balance, and the `withdraw` event is now version 2 with a `token` field. `version()` is now `12`. Balances held under the previous single-token key are not migrated (#219).
 
-### Decisions
-- The per-jar minimum from `set_min_tip_amount` is a raw `i128` with no unit, so
-  it now applies to the default token only: a tip in another allowed asset is
-  not gated by it. Making it per-token would change that function's signature
-  and storage key, breaking every jar that already configured a minimum. The
-  trade-off is stated in `docs/CONTRACT.md` — a jar can be tipped below its
-  floor in another asset, so a creator who cares keeps the allowlist to one
-  token
-- The allowlist lives in instance storage beside `Admin` and `Token`. A
-  persistent entry nobody touches is archived silently, which would present as
-  "this token stopped working" with no admin action behind it
-
-### Costs
-- A tip now performs two extra persistent writes (the jar's and the
-  supporter's totals) and two extra rent bumps: 5 ledger writes and 924 bytes
-  instead of 3 and 520, roughly +25% modelled CPU, measured by
-  `tip_writes_the_two_totals_entries`. The difference is flat — a repeat tip
-  rewrites the same two entries and adds none
-
-### Added
-- `tip` returns the tip's sequence number and every successful tip increments a
-  contract-wide `u64`, published as the fifth element of the `tip` event. A
-  consumer can now order tips and prove it has seen all of them, which the
-  transaction hash could not do: two tips in one batched transaction share a
-  hash, and an indexer upserting on it dropped every one after the first.
-  `get_tip_count() -> u64` exposes the running total (`0` on a fresh deploy) as a
-  cheap completeness check
-- `tip_with_ref(from, jar_id, amount, message, reference)` — the same tip with an
-  optional opaque 32-byte client reference echoed in the `tip` event, so an
-  integration that created something off-chain (a checkout session, a bot
-  command, a pending alert) can match the event back to it. The contract neither
-  stores it nor enforces uniqueness; omitting it costs nothing. `tip` keeps its
-  existing signature and publishes an explicit `None` in the same position, and
-  both entry points share one internal implementation so they cannot drift
-- `scripts/transfer-jar.sh` and `scripts/set-min-tip.sh` cover the two remaining
-  jar-owner calls, which until now had to be assembled as `stellar contract
-  invoke` commands by hand. `set-min-tip.sh` clears a minimum by omitting
-  `--min_amount` entirely — the only spelling of `Option::None` the CLI accepts —
-  and rejects zero, negative and non-numeric amounts locally, before paying for a
-  network call. `.env.example` documents `NEW_OWNER` and `MIN_TIP`, and the
-  README gained a scripts section
-- `docs/CONTRACT.md` gained an **Authorization** section describing what a
-  signature actually commits to: a tipper authorizes the `tip` call plus one
-  token transfer per paid recipient, with the exact recipient and amount. That
-  explains why wallets show N transfers rather than one payment to the contract,
-  why a tip signed against old splits fails with `Error(Context, InvalidAction)`
-  once `update_splits` lands (so an owner cannot redirect a tip in flight), and
-  that the client's recovery is to re-simulate and re-sign rather than retry
-
-### Changed (breaking: event payload)
-- `scripts/update-splits.sh` replaces a jar's splits with the same local
-  validation `create-jar.sh` applies (both now share `scripts/lib/splits.sh`).
-  It prints the old and new splits before sending, refuses unchanged splits,
-  and refuses to sign when `SOURCE` is not the jar's owner
-- `scripts/jar-info.sh`, a read-only inspector: owner, each recipient with its
-  share as a percentage, the minimum tip, and — with `AMOUNT` set — what a tip
-  of that size pays each recipient (`preview_split`). It submits nothing
-- `scripts/check-docs.sh` (`make check-docs`, CI step `docs-check`) builds the
-  contract and fails when `docs/CONTRACT.md`'s function or error tables no
-  longer match the built interface — missing or extra entries, or an error
-  documented with a different number
-- `scripts/lib/env.sh`, sourced by every script: loads the repository-root
-  `.env` (exported variables win), cds to the repo root so scripts work from
-  any directory, and reports missing settings by name
-
-### Changed
-- `make deploy` and `scripts/*.sh` no longer require a manual
-  `set -a; source .env; set +a`; `.env.example` documents the optional
-  `CONTRACT_ID` override and the testnet/mainnet USDC SAC ids
-
-### Added
-- `scripts/events.sh` lists the contract's published events with topic filters
-  computed via `stellar xdr encode --type ScVal` instead of hand-encoded
-  base64. Takes `EVENT` (one of the five event names or `all`), optional
-  `SLUG`, and an optional ledger window, and explains the RPC's event
-  retention when a start ledger is too old
-- `scripts/trustline.sh` adds the USDC trustline every classic account needs
-  to tip or receive tips, deriving the classic `CODE:ISSUER` line from
-  `USDC_TOKEN`'s own `name()`. Idempotent (accounts that already have the
-  line are skipped); `--check` with `SLUG` reports a jar's recipients that
-  cannot receive a tip and exits non-zero. Its usage comment and
-  `docs/CONTRACT.md` explain where testnet USDC comes from
-- `examples/tip-forwarder`: a worked example of `tip_splitter` called from
-  another contract — the caller must pre-authorize each per-recipient
-  `transfer` with `env.authorize_as_current_contract`, and the amounts differ
-  from `preview_split` when the caller is itself a recipient. Tests run the
-  real `TipSplitter` and a test SAC under strict `mock_auths`; the interface
-  is declared with a local `#[contractclient]` so `cargo test` needs no built
-  wasm
-- `.github/`: issue forms (`bug_report.yml` requiring network, contract id,
-  CLI version, command and full output; `feature_request.yml`), `config.yml`
-  disabling blank issues and routing security reports to the private channel,
-  and a pull request template with interface/changelog/consumer-impact
-  checks
-- `docs/CONTRACT.md` gains "Calling from another contract", "USDC
-  trustlines" and "Inspecting events" sections
-- `InsufficientBalance` (code 14, appended so existing codes are unchanged).
-  `tip` reads the sender's token balance once before the first transfer and
-  fails with this code when `balance < amount`, instead of letting the SAC's
-  overlapping `BalanceError` (code 10) propagate as `SplitsEmpty`. Other token
-  failures (missing or frozen trustline, allowance overflow) still surface
-  with the token's own number — see `docs/CONTRACT.md`
-- `get_limits() -> Limits` returns `bps_denom`, `max_recipients` and
-  `max_message_len`, so clients read the bounds from the contract they are
-  talking to instead of hardcoding their own copy
-- `is_recipient(jar_id, address) -> bool` answers whether an address appears in
-  a jar's splits, so a collaborator can confirm their share without fetching
-  the whole jar and scanning it. An unregistered slug is `JarNotFound`, not a
-  quiet `false`
-
-### Changed (breaking: event payload)
-- The `tip` event's data tuple grew from four elements to six: `seq: u64` and
-  `reference: Option<BytesN<32>>` were appended after `breakdown`. A positional
-  decoder (`decodeTipEvent` in `@novatip/sdk`, the backend indexer) must accept
-  both before reading events from a contract built from this version; the first
-  four elements keep their positions, so a consumer that ignores trailing
-  elements is unaffected. Neither joins the topics, because the SDK's
-  `tipTopicFilter` requires exactly one segment per published topic
-- The `tip` event's data tuple gained a fourth element, `breakdown:
-  Vec<(Address, i128)>`, listing each recipient and the amount they were
-  actually paid in split order. An indexer no longer has to fetch the jar and
-  redo the split arithmetic — which could disagree with the contract if the
-  jar's splits changed between the tip and the read. A positional decoder
-  (`decodeTipEvent` in `@novatip/sdk`, the backend indexer) must be updated to
-  accept the fourth element; the first three keep their positions and meaning
-- The `jar_xfer` event's data changed from a bare `new_owner: Address` to
-  `(prev_owner, new_owner)`, so each event says where a jar came from as well
-  as where it went. An indexer starting from a partial history no longer needs
-  the running state to interpret one, and successive transfers chain. A
-  decoder reading the data as a single address must be updated
+- Tippers who are also recipients are charged only for funds that leave their account (#229).
+- `transfer_admin` now requires the proposed administrator's authorization before changing control (#230).
+- `preview_split_details` applies the same amount, minimum, maximum and paused-jar validation as tipping previews (#227, #228).
 
 ### Fixed
-- `extend_ttl` was called with two arguments where the SDK takes three
-  (`key`, `threshold`, `extend_to`), so the crate did not compile. A
-  `JAR_TTL_THRESHOLD` constant now supplies the missing bound, and the TTL is
-  only bumped once the remaining lifetime drops below it rather than on every
-  access
-- The `JAR_TTL_LEDGERS` doc comment claimed 1 000 000 ledgers was "roughly 78
-  years"; at the 5-second close rate it is roughly 58 days
-- Event assertions in `test.rs` compared `Val` with `==`, which it does not
-  implement. The payloads are now decoded to their concrete types, which also
-  asserts the events decode to the shape consumers expect
-- Split-validation tests still expected the removed catch-all `InvalidSplits`
-  after error codes were split into `SplitsEmpty`, `SplitOutOfRange` and
-  `SplitSumNot100Pct`
-- The workspace used `resolver = "2"`, under which the `rust-version` pin is
-  ignored when selecting dependency versions. Cargo resolved a `getrandom`
-  requiring `edition2024`, which the pinned 1.84 toolchain cannot parse, so no
-  build succeeded. Switching to `resolver = "3"` makes the MSRV pin bind, and
-  `Cargo.lock` is committed with the resolved set
-- `jar_id.len() == 0` replaced with `is_empty()` (clippy, `-D warnings`)
 
-### Changed
-- `rust-toolchain.toml` now lists `wasm32v1-none` alongside
-  `wasm32-unknown-unknown`, so `rustup show` installs the target
-  `stellar contract build` needs without a separate step
-- `docs/CONTRACT.md` documents error codes 10, 11 and 12, records that code 4
-  is retained but no longer raised, and notes that codes are appended rather
-  than renumbered
-- Added `CONTRIBUTING.md` and `.gitattributes`
+- `NotAuthorized` is now error code 44. It had been added at 40, colliding with `TooManyAllowedTokens`; as the last appended variant it takes the next free number, so no existing code is renumbered. The docs table, `interface.json` and the pinned-code test were updated to match.
+- Repaired test modules that did not compile after prior merges (unclosed `MigratedEvent` and test functions, an interleaved escrow test and a stale `tip_many` call), and refreshed assertions that had drifted from the contract's behavior.
+- Renew jar minimum-tip storage together with the jar, reject non-SAC addresses in the token allowlist, pass the paid token to post-tip hooks, and report constructor token misconfiguration with a typed error (#231, #232, #233, #234).
 
+### Documentation
 
-### Deployed
-- Testnet deployment at
-  [`CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL`](https://stellar.expert/explorer/testnet/contract/CCKPD2MPAYQYCL7QJKUMJHTEJWNHSIP7BZYIZBRO3C4DM4VHZKL6VBRL),
-  settling in the testnet USDC SAC, with a `@demo` jar splitting 70/30
-
-### Fixed
-- `validate_splits` counted each entry's `bps` twice, so any valid split vector
-  was rejected as `InvalidSplits` — a merge kept the accumulate line from two
-  separate changes
-- `test.rs` was missing the `MockAuth`, `MockAuthInvoke` and `IntoVal` imports
-  the auth tests use, leaving the crate uncompilable
-- `scripts/deploy.sh` looked for the wasm under `wasm32-unknown-unknown`; the
-  Stellar CLI now builds to `wasm32v1-none`, so the path is discovered instead
+- `InvalidAmount` (5) is documented as retired in code and in the error and `preview_tip` tables, naming codes 25–29 as its replacements (#240).
+- Rewrote "Detecting the interface version" as a table with one row per interface version from 1 to 10 (#271).
+- Added Events sections for `pause`, `resume`, `upgrade`, `tk_allow`, `tk_dis` and `fee_set`, example payloads for `adm_xfer` and `jar_rnm`, and `jar_rnm` support in `scripts/events.sh` (#272).
+- Added a table of which state-changing entry points the contract pause and the jar pause block; `pause` now names `tip_many` (#273).
+- Added "When a share is held", covering the cause, check, fix, withdrawal and single-token limit of held shares (#274).
+- Added a multi-recipient jar creation and read-back example for the deployed testnet contract (#54).
+- Documented all storage keys, their readers, writers, TTL renewal, and archive behavior (#283).
+- Documented `tip_many` preflight and failure-isolation guidance (#282).
+- Added a `cargo doc` examples module with a representative call for every public contract function, including building the split vector for `create_jar` (#59).
+- Documented the split rounding rule with a worked example: the last recipient absorbs the remainder, so entry order matters (#60).
 
 ### Added
-- `jar_crtd` event published on every successful `create_jar`, carrying the jar
-  slug and owner, so indexers can discover jars from the event log
-- `DuplicateRecipient` (code 7) error variant, raised when a split vector names the same address twice
-- Edge case tests for single recipient tip and max recipients rejection
-- Tests covering zero-bps rejection on `create_jar` (leading, trailing, and sole entry) and on `update_splits`
-- Tests for duplicate recipients (adjacent and non-adjacent) on `create_jar` and `update_splits`, plus valid-case coverage for distinct recipients and a full 20-recipient jar
-- Test that `tip` fails when the sender's balance is insufficient
-- Tests covering a share above 100% and a `bps` set whose sum overflows `u32`,
-  on both `create_jar` and `update_splits`
-- `jar_exists(jar_id) -> bool` view function, so a slug-availability check no
-  longer has to call `get_jar` and catch the `JarNotFound` panic. Reads one
-  persistent key, matches slugs exactly, and is cheap enough for the debounced
-  onboarding check. Not yet exposed from `@novatip/sdk`.
-- Tests covering `jar_exists` before and after registration, against a rejected
-  jar, and across `update_splits`
-- `MAX_MESSAGE_LEN` (280 bytes) bound on the `tip` message, with a new
-  `MessageTooLong` error (code 8, appended so existing codes are unchanged)
-- Tests covering a message one byte over the limit and one at exactly the limit
-- `MAX_JAR_ID_LEN` (64 bytes) bound on `jar_id` in `create_jar`, with a new
-  `InvalidJarId` error (code 9, appended so existing codes are unchanged).
-  `jar_id` is used as a storage key, an event topic, and a public URL slug, so
-  an empty or unbounded id costs unnecessary rent and can produce jars no
-  frontend can address
-- Tests covering an empty `jar_id`, one byte over the limit, and one at
-  exactly the limit
-- `scripts/create-jar.sh` now accepts a `SPLITS` env var carrying a full
-  splits JSON array, so it can create multi-recipient jars instead of only
-  the single-recipient case. `RECIPIENT` still works unchanged as shorthand
-  for a 100% split. `SPLITS` is validated locally (valid JSON array, 1-20
-  recipients, `bps` summing to exactly 10000) before invoking the contract
-- `make optimize` target, and a matching optimize step in `scripts/deploy.sh`
-  between build and deploy. The deployed wasm was previously the unoptimized
-  build output, which permanently inflates both the upload cost and the
-  contract code entry's ongoing state rent; the before/after byte size is now
-  printed during deploy
+- `version()` is now `11`: a locked jar can recover from one unreachable recipient with `request_recipient_removal`, `cancel_recipient_removal` and `execute_recipient_removal` (owner announces, `rm_req` event, 120 960-ledger delay during which the recipient can veto, then the share moves to the last recipient and the lock stays on), with new errors `RemovalNotRequested` (46) and `RemovalNotReady` (47) (#239).
+- `transfer_jar_ownership` to the jar's current owner now fails with the new `SameOwner` (45) instead of `InvalidRecipient`, which is kept for the contract and token addresses (#241).
+- `version()` is now `10`: `change_recipient(jar_id, old, new)` lets a recipient replace their own address in a jar without the owner, keeping bps, position and any lock, and publishes a `splits` event (#310); `withdraw_held_to(recipient, to)` pays a held balance to another address with a `wd_to` event carrying both (#311); `set_fee_recipient(Option<Address>)` (admin only) and `get_fee_recipient()` send protocol fees to a configurable address, defaulting to the admin, with a `fee_rcpt` event, and the fee self-transfer rule now compares the tipper with the fee recipient (#312). No new error codes
+- `scripts/upgrade.sh` uploads a wasm, checks its hash, confirms on mainnet, calls `upgrade`, verifies the deployed wasm and prints `version()` before and after (#294)
+- `scripts/recurring.sh` creates, shows, cancels and collects recurring tips, printing the token `approve` command and explaining `NotDue` with the next due ledger (#290)
+- `scripts/delete-jar.sh` prints a jar and its totals, requires typing the slug to confirm, deletes it and checks `jar_exists` (#288)
+- `scripts/rename-jar.sh` validates the new canonical slug, rejects a taken one and reads the jar back under its new id (#287)
+- Added admin-authorized `admin_recover_jar` for lost owner keys and the distinct `jar_recov` audit event. This can reassign any jar without old/new-owner consent; splits and jar flags are preserved. `version()` is now `9` (#52).
+- `tip_many(from, tips, token)` takes an optional `token` for the whole batch, checked against the allowlist like `tip_in_token`; the jar minimum applies only to the default token (#322). `TipRequest` gains `reference: Option<BytesN<32>>`, echoed in each entry's `tip` event (#318)
+- `get_allowed_tokens() -> Vec<Address>` lists the allowlist, default first, capped at `MAX_ALLOWED_TOKENS` (10) with the appended error `TooManyAllowedTokens` (40) (#321)
+- `set_max_tip_amount(jar_id, max_amount)` and `get_max_tip_amount(jar_id)`: an optional per-jar maximum, owner only, at least the minimum, enforced by default-token tips and previews, with a `max_tip` event and appended errors `AboveMaxTipAmount` (41) and `InvalidMaximumAmount` (42) (#323)
+- `version()` is now `8`: `tip_many` gained a `token` argument and `TipRequest` a `reference` field, so existing callers must pass `None` for both (#318, #322)
+- `migrate()` (admin only) moves stored state to the installed build's schema after an `upgrade`, once per `SCHEMA_VERSION`, and emits a `migrate` event with `MigratedEvent { version, admin, from_version, to_version }` (#325)
+- `update_recurring(id, amount, message)` lets the supporter change a recurring tip without cancelling, keeping the id and `next_due_ledger`; validated like `create_recurring` and published as `recr_upd` (#316)
+- `get_jar_info(jar_id) -> JarInfo` returns owner, splits, locked, paused, minimum tip, minimum accepted tip, totals and the current fee in one call (#319)
+- `get_limits()` reports `min_jar_id_len` (4) and `max_fee_bps` (500) (#320)
+- `tip_many(from, tips) -> Vec<u64>` tips several jars in one transaction from a single authorisation, each entry carrying its own amount and message and publishing its own `tip` event (#84). Bounded by `MAX_BATCH_TIPS` (10); the whole call is all-or-nothing. New `TipRequest { jar_id, amount, message }` type, new errors `BatchEmpty` (37) and `BatchTooLarge` (38), and `get_limits().max_batch_tips`
+- Protocol fee (#79): `set_fee_bps(fee_bps)` (admin only, default `0`, capped at 500 bps / 5%) and `get_fee_bps() -> u32`. The fee is taken from each tip before the split and paid to the admin; recipients' total plus the fee equals the tip exactly. New `fee_set` event, new error `FeeTooHigh` (35), and `scripts/set-fee.sh` (defaults to the intended 100 bps)
+- Tests for authority moving with jar ownership (#75), multi-byte messages at the 280-byte limit (#74), and a tipper who holds a share in the distribution property test (#78)
+- `version() -> u32` returns `INTERFACE_VERSION`, a compile-time constant bumped whenever the public interface changes shape (#169)
+- `get_jar_stats(jar_id) -> JarStats { tip_count, total }` and `get_supporter_stats(jar_id, supporter) -> SupporterStats` report tip totals kept on-chain (#167, #168)
+- `allow_token(token)` / `disallow_token(token)`, `is_token_allowed(token)`, and `tip_in_token(from, jar_id, token, amount, message)` for multi-asset tips (#170)
+- `tip` returns the tip's sequence number; `get_tip_count() -> u64` exposes the running total
+- `tip_with_ref(from, jar_id, amount, message, reference)` adds an optional opaque 32-byte client reference echoed in the `tip` event
+- `transfer_jar_ownership(jar_id, new_owner)` and `jar_xfer` event
+- `update_splits` emits a `splits` event
+- `get_jar_owner(jar_id)`, `get_split_count(jar_id)`, `preview_split(jar_id, amount)`
+- `get_admin()`, `set_min_tip_amount(jar_id, min_amount)`, `get_min_tip_amount(jar_id)`
+- `min_tip` event and `BelowMinTipAmount` error (code 13)
+- `scripts/transfer-jar.sh`, `scripts/set-min-tip.sh`, `scripts/update-splits.sh`
+- Error codes 14 `TokenNotAllowed`, 15 `CannotDisallowDefault`, 16 `StatsOverflow`
+- `get_limits() -> Limits` reports `max_jar_id_len`, the longest accepted jar id (`MAX_JAR_SLUG_LEN + 1`, i.e. `@` plus a 32-character body), so onboarding can validate a slug against the contract's real bound instead of hardcoding 64 (#98). The returned map gains a field; a client decoding `Limits` into a fixed three-field type must add it. With the canonical charset from #95 the effective maximum is 33 bytes, not the 64-byte `MAX_JAR_ID_LEN` storage cap
 
-### Changed
-- Jar discovery moved from an on-chain list to the event log. The `get_jar_ids()`
-  view and its `JarIds` instance-storage vector — both added and removed within
-  this unreleased cycle, so never shipped in a release — are gone: the vector
-  grew without bound and made each `create_jar` cost more than the last.
-  Indexers reconstruct the jar list by scanning `jar_crtd` events; see
-  [`docs/CONTRACT.md`](docs/CONTRACT.md) for how discovery works and how to find
-  jars created before a build emitted `jar_crtd`.
-- `validate_splits()` now rejects any split with `bps == 0` (`InvalidSplits`).
-  Such a recipient could never be paid but still consumed one of the 20
-  recipient slots and appeared in clients as a collaborator. This applies to
-  both `create_jar` and `update_splits`; jars written before this change are
-  unaffected on read but must drop zero-bps entries before their next
-  `update_splits` call.
-- `validate_splits()` now rejects any split vector containing the same recipient
-  address more than once, on both `create_jar` and `update_splits`. Duplicates
-  were not a loss-of-funds bug, but they made `tip` issue several transfers to
-  one destination in a single call and forced per-collaborator accounting to
-  de-duplicate after the fact. Clients that allow entering a collaborator twice
-  must sum the shares before submitting. Jars written before this change are
-  unaffected on read, but must drop duplicates before their next `update_splits`
-  call.
-- `create_jar_rejects_bad_bps_sum` now uses two distinct recipients, so it still
-  exercises the sum check rather than tripping the new duplicate check first
+### Changed (breaking: jar ids)
+- `create_jar` and `rename_jar` accept only canonical slugs — `@` followed by 3–32 characters from `[a-z0-9_-]`, matching the backend's `SLUG_REGEX` (#95). Upper case, whitespace, control bytes and lookalikes are rejected with `InvalidJarId`; `jar_exists` returns `false` for them.
+
+### Changed (breaking: event payload)
+- `version()` is now `8`: `cancel_recurring(caller, id)` takes the caller, which may be the supporter or the jar owner (#324); anyone else gets the new error `NotAuthorized` (40). `recr_del` data is now `(id, cancelled_by)`
+- `version()` is now `8`: `recr_add` publishes `RecurringAddedEvent { version, id, jar_id, amount, period_ledgers, next_due_ledger }` instead of a bare id, and its topics are `(recr_add, supporter, jar_id)` so a creator can filter by jar (#317)
+- `version()` is now `7`: every admin event (`tk_allow`, `tk_dis`, `tip_hook`, `reg_set`, `fee_set`, `pause`, `resume`, `adm_xfer`, `upgrade`) has only the event-name topic, and its data is one versioned struct whose first fields are `version` and `admin`, followed by the changed value (#333). `UpgradedEvent` also gained `version` and `previous_hash`; the first upgrade of a pre-existing deployment reports `None` because soroban-sdk 22 has no getter for the running code hash (#334)
+- `version()` is now `7`: `lock`, `jar_pause`, `withdraw`, `adm_xfer` and `jar_rnm` publish named, versioned structs (`JarLockEvent`, `JarPausedEvent`, `HeldWithdrawnEvent`, `AdminTransferredEvent`, `JarRenamedEvent`) instead of bare values or positional tuples. `jar_del` topics are now `(jar_del, jar_id)` and `jar_rnm` topics are `(jar_rnm, old_jar_id)`, so a per-jar subscription sees renames and deletions. Consumers that decoded the old bare payloads or tuples must read the named fields.
+- `version()` is now `6`: `leave_jar` publishes its `splits` event as `SplitsUpdatedEvent { version, count, splits }`, the same payload `update_splits` publishes. It was still publishing a bare `u32` count, so an indexer decoding every `splits` event with one type failed on it
+- `version()` is now `5`: `set_jar_paused(jar_id, paused)`, `is_jar_paused(jar_id)` and `delete_jar(jar_id)` were added, with the appended error `JarPaused` (39). `contracts/tip-splitter/interface.json` is regenerated to match
+- `version()` is now `4`: the `tip_many` entry point, the `TipRequest` type and the `BatchEmpty` (37) / `BatchTooLarge` (38) errors were added to the public interface (#84). No existing function, error number or event shape changed
+- The `tip` event (`TipEvent`) gained a `fee: i128` field: the protocol fee the tip moved to the admin (#79). `version()` is now `3`
+- `collect_recurring` publishes the same `TipEvent` struct as `tip`; it was still publishing the old positional tuple
+- A tipper who is also a recipient now keeps their own share; it used to roll into the last recipient, so they paid it out to someone else (#78). `preview_tip` reports the new amounts
+- The `tip` event's data tuple gained `token: Address` (5th element) and `tip_count: u64` (6th element)
+- `tip` withholds a recipient's share when that recipient is also the tipper
 
 ### Fixed
-- `validate_splits()` added each entry's `bps` to the running total twice, so
-  splits summing to the required `10_000` were rejected as `InvalidSplits` and
-  no valid jar could be created or updated. The zero-bps and duplicate-recipient
-  branches were merged with both sides of the accumulator line left in place.
+- `NotAuthorized` was numbered 40, colliding with `TooManyAllowedTokens`, and `MigratedEvent` was missing its closing brace, so the crate did not compile; `NotAuthorized` is now 44 (#239, #241).
+- Removed the unreachable `MAX_JAR_ID_LEN` (64) check from `is_valid_jar_id`; the canonical 4–33 byte rule is checked once (#242).
+- The E2E job can run: the local Stellar network is started by a step with `--local` (a `services:` container cannot pass arguments to an image entrypoint, so quickstart defaulted to a public network and never passed its health check), the token is now deployed with `stellar contract asset deploy` because no bundled `stellar_asset.wasm` ships with the CLI any more, the CLI version is read from `scripts/lib/cli.sh` instead of pinned below the scripts' own floor, recipients are funded and given trustlines so their shares are paid rather than held, jar ids use the canonical `@`-prefixed form, and CLI output is read with `-q` so the assertions parse JSON instead of progress lines
+- `scripts/tip.sh` calls `tip` with its `from` and `message` arguments, which the contract has always required; the script was written against an older signature and every invocation failed with `Missing required argument 'from'`
+- Workspace wasm builds and `cargo deny check` work again: `examples/tip-forwarder` declares `no_std` outside tests (the wasm builds failed with `E0152: duplicate lang item panic_impl`), both crates declare the workspace MIT license, and the path dependency carries a version instead of a wildcard
+- `preview_split` checks the amount's sign before the jar's minimum, so a zero or negative amount reports `AmountZero`/`AmountNegative` exactly as `tip` does (#97)
+- `tip` and `create_recurring` reject messages that are not valid UTF-8 or that contain control characters other than newline, before any transfer, with the appended error 36 `InvalidMessage` (#96)
+- Zero-share splits rejected with `SplitOutOfRange` (was `InvalidSplits`)
+- Split validation reports specific codes: `SplitsEmpty` (10), `SplitOutOfRange` (11), `SplitSumNot100Pct` (12)
+- u32 overflow in split sum handled by `checked_add` instead of relying on `overflow-checks`
+
+### Removed
+- `InvalidSplits` (code 4) is no longer raised; variant retained for code stability
+- `JarRecord` and `CompactSplit` were removed from the exported interface; neither was reachable from a function argument or return type
+
+### Changed
+- The shipped wasm is ~34 KiB, down from ~65 KiB: Rust doc comments no longer ride along in `contractspecv0`, and the two unused exported types are gone (#329). `MAX_WASM_BYTES` is lowered from 128 KiB to 42 KiB
+- `0.1.0` release date corrected to match git tag date
 
 ## [0.1.0] - 2025-07-01
 
