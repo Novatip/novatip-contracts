@@ -70,6 +70,30 @@ tagged and deployed.
 - Use [conventional commits](https://novatip-docs.pages.dev/contributing):
   `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`
 
+### First contribution walkthrough
+
+For a first change, keep the scope small and make the complete path from
+local branch to review visible. For example, a documentation-only change can
+clarify one contract behavior in `docs/CONTRACT.md`:
+
+1. Fork this repository, clone your fork, and add the canonical repository as
+   the `upstream` remote.
+2. Create a branch such as `docs/clarify-tip-events` from `main`.
+3. Read the relevant section and make one focused edit. Keep the wording
+   consistent with the existing documentation and do not include generated
+   files in the same change.
+4. Run `cargo fmt --all -- --check`, `cargo test`, and
+   `./scripts/check-snapshots.sh`. For a documentation-only change, also run
+   `./scripts/check-docs.sh` if it is available in your checkout.
+5. Commit with a conventional message, for example
+   `docs: clarify tip event handling`, then push the branch to your fork.
+6. Open a pull request from your branch to `Novatip/novatip-contracts:main`,
+   explain what changed and how it was checked, and reference the issue with
+   `Closes #<number>`.
+
+This same workflow applies to code and test contributions; only the focused
+file set and validation commands change.
+
 ## Reporting security issues
 
 Do not open a public issue. See
@@ -92,3 +116,8 @@ Do not open a public issue. See
 
 - **`build-test`**: runs formatting (`cargo fmt --all -- --check`), clippy (`cargo clippy --all-targets -- -D warnings`), unit tests (`cargo test`), wasm build & size check, MSRV sync, doc checks, and interface checks.
 - **`PR safety check`**: flags risky changes for extra maintainer review — including changes under `.github/`, `build.rs`, `scripts/`, new binaries, hidden Unicode characters, very long lines, and commits credited to someone else. A flagged change is not necessarily wrong; it simply requires a maintainer to review and approve the exception before merge.
+
+Both checks are merge gates. A pull request that fails **`build-test`** or
+**`PR safety check`** will not be merged. The safety check may report a
+legitimate, intentional change, but it must be reviewed and approved by a
+maintainer before merge; contributors must not bypass or disable the check.
