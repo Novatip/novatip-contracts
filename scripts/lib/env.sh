@@ -52,12 +52,27 @@ fi
 
 cd "$NOVATIP_ROOT" || exit 1
 
+usage() {
+  cat >&2 <<EOF
+Usage: $(basename "${0}") [--help]
+
+Environment variables and examples are documented in the script header and
+README.md. Use --help to inspect this script without contacting the network.
+EOF
+}
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  usage
+  exit 0
+fi
+
 # Fail with a readable message instead of a bare parameter-expansion error
 # when a required setting is missing from both the environment and .env.
 require_env() {
   local v
   for v in "$@"; do
     if [ -z "${!v:-}" ]; then
+      usage
       echo "error: $v is required but not set — export it or fill it in .env (see .env.example)" >&2
       exit 1
     fi

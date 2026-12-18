@@ -60,6 +60,7 @@ set -a; source .env; set +a
 ./scripts/rename-jar.sh      # rename a jar (SLUG -> NEW_SLUG)
 ./scripts/delete-jar.sh      # delete a jar after typing its slug to confirm
 ./scripts/recurring.sh       # create, show, cancel or collect recurring tips
+./scripts/jar-info.sh        # inspect a jar and its held recipient balances
 ./scripts/upgrade.sh         # upload a wasm and upgrade the deployed contract
 ./scripts/withdraw-held.sh   # release a recipient's escrowed share
 ./scripts/allowlist.sh       # allow, disallow or check a token (ACTION=...)
@@ -73,6 +74,7 @@ set -a; source .env; set +a
 | `create-jar.sh` | `NETWORK`, `SOURCE`, `OWNER`, `SLUG`, and `RECIPIENT` or `SPLITS` | `SPLITS` is validated locally (1–20 recipients, bps summing to 10000) before any call |
 | `tip.sh` | `NETWORK`, `SOURCE`, `JAR_ID`, `AMOUNT`, and optionally `FROM`, `MESSAGE`, `REFERENCE`, `TOKEN` | `tip` takes the tipper and the message text as arguments; `FROM` defaults to `SOURCE` (only the submitting identity can sign) and `MESSAGE` to a placeholder, since the CLI rejects an empty message. `REFERENCE` (64 hex chars) routes via `tip_with_ref`, and `TOKEN` (`C...`) routes via `tip_in_token` |
 | `transfer-jar.sh` | `NETWORK`, `SOURCE`, `SLUG`, `NEW_OWNER` | Reads and prints the jar's current owner first, so a wrong `SOURCE` or contract is visible before the hand-over |
+| `jar-info.sh` | `NETWORK`, `SOURCE`, `SLUG`, and optionally `AMOUNT` | Uses `get_jar_info` for the core view, prints limits/state/pending removal, and lists non-zero held balances per recipient and allowed token |
 | `set-min-tip.sh` | `NETWORK`, `SOURCE`, `SLUG`, and optionally `MIN_TIP` | `MIN_TIP` is a positive integer in the token's smallest unit. Unset or `none` **clears** the minimum — which means invoking without the `--min_amount` flag at all, the only way to send `Option::None`. Zero, negative and non-numeric values are rejected locally |
 | `set-fee.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `FEE_BPS` | Sets the protocol fee taken from every tip before the split. `FEE_BPS` defaults to `100` (1%); `0` turns the fee off; above `500` (5%) is rejected locally and by the contract. Reads the value back |
 | `set-hook.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `HOOK` | Sets the post-tip hook contract (`C...`) or clears it when `HOOK` is unset or `none` (omitting `--hook` to pass `Option::None`). Reads `get_tip_hook` back |
@@ -91,6 +93,9 @@ set -a; source .env; set +a
 
 `ACTION` is shared by `lock-splits.sh`, `allowlist.sh` and `pause-contract.sh`;
 set it per invocation rather than relying on one value in `.env`.
+
+All user-facing scripts accept `-h`/`--help`. Missing required environment
+variables print the same usage hint before the error.
 
 `set-min-tip.sh` reads the value back afterwards, since the CLI prints nothing
 on success and clearing a jar that already had no floor is a silent no-op.

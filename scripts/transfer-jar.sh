@@ -20,11 +20,12 @@ set -euo pipefail
 # than being assumed anywhere else: adding a second signer later means adding
 # one more `--source`, not reworking this script.
 
-: "${NETWORK:?set NETWORK}"
-: "${SOURCE:?set SOURCE}"
-: "${SLUG:?set SLUG}"
-: "${NEW_OWNER:?set NEW_OWNER}"
+. "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
+. "${NOVATIP_ROOT}/scripts/lib/cli.sh"
+
+require_env NETWORK SOURCE SLUG NEW_OWNER
 require_contract_id
+require_stellar_cli
 
 # Show who controls the jar before the call, so an operator driving the wrong
 # SOURCE, or pointing at the wrong deployed contract, sees it here rather than
