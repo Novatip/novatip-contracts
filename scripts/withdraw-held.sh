@@ -12,7 +12,9 @@ set -euo pipefail
 #   NETWORK      testnet | mainnet | local
 #   SOURCE       Stellar CLI identity used to sign (must be the recipient)
 #   RECIPIENT    G... address owed the held funds
-#   USDC_TOKEN   USDC Stellar Asset Contract id (C...), for the trustline check
+#   TOKEN        token contract id (C...); defaults to get_token
+#   USDC_TOKEN   legacy alias for TOKEN
+#   TO           optional destination for withdraw_held_to (default token only)
 #   CONTRACT_ID  optional; defaults to .contract-id.<NETWORK>
 #   HORIZON_URL  optional; overrides the Horizon endpoint for the trustline check
 #
@@ -22,9 +24,10 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 . "${NOVATIP_ROOT}/scripts/lib/cli.sh"
 
-require_env NETWORK SOURCE RECIPIENT USDC_TOKEN
+require_env NETWORK SOURCE RECIPIENT
 require_contract_id
 require_stellar_cli
+command -v jq >/dev/null 2>&1 || { echo "error: jq is required" >&2; exit 1; }
 
 if [[ ! "${RECIPIENT}" =~ ^G[A-Z2-7]{55}$ ]]; then
   echo "error: RECIPIENT must be a valid Stellar G... account address (got '${RECIPIENT}')" >&2
@@ -38,6 +41,36 @@ invoke() {
     --network "${NETWORK}" \
     -- "$@"
 }
+
+DEFAULT_TOKEN="$(invoke get_token | tr -d '"[:space:]')"
+TOKEN="${TOKEN:-${USDC_TOKEN:-}}"
+
+held_for() {
+  local token="$1" amount
+  amount="$(invoke get_held --recipient "${RECIPIENT}" --token "${token}" | tr -d '[:space:]_ ,"')"
+  [[ "${amount}" =~ ^[0-9]+$ ]] || { echo "error: unexpected held amount '${amount}' for ${token}" >&2; return 1; }
+  amount="${amount#${amount%%[!0]*}}"; [ -n "${amount}" ] || amount=0
+  printf '%s' "${amount}"
+}
+
+if [ -z "${TOKEN}" ]; then
+  echo "==> Held balances for ${RECIPIENT}"
+  TOKENS="$(invoke get_allowed_tokens | jq -r '.[]? // .')"
+  FOUND=0
+  while IFS= read -r token; do
+    [ -n "${token}" ] || continue
+    amount="$(held_for "${token}")"
+    if [ "${amount}" != "0" ]; then echo "    ${token}: ${amount} smallest units"; FOUND=1; fi
+  done <<<"${TOKENS}"
+  [ "${FOUND}" -eq 1 ] || echo "    no non-zero held balances"
+  exit 0
+fi
+TOKEN="${TOKEN:-${DEFAULT_TOKEN}}"
+
+if [ -n "${TO:-}" ] && [ "${TOKEN}" != "${DEFAULT_TOKEN}" ]; then
+  echo "error: TO uses withdraw_held_to and only supports the contract's default token" >&2
+  exit 1
+fi
 
 # The CLI may quote the i128 or print separators; compare canonical digits so a
 # formatted "0" still counts as nothing held.
@@ -54,24 +87,23 @@ canonical_amount() {
 }
 
 echo "==> Reading held balance for ${RECIPIENT}"
-HELD="$(canonical_amount "$(invoke get_held --recipient "${RECIPIENT}" --token "${USDC_TOKEN}")")"
+HELD="$(canonical_amount "$(invoke get_held --recipient "${RECIPIENT}" --token "${TOKEN}")")"
 echo "    held: ${HELD} smallest units"
 if [ "${HELD}" = "0" ]; then
   echo "==> Done. Nothing is held for ${RECIPIENT}; no transaction sent."
   exit 0
 fi
 
-echo "==> Checking ${RECIPIENT}'s USDC trustline"
-if ! IDENTITIES="${RECIPIENT}" "${NOVATIP_ROOT}/scripts/trustline.sh" --check; then
-  echo "    warning: ${RECIPIENT} cannot receive USDC yet; withdraw_held will fail until the trustline exists." >&2
-  echo "             Run IDENTITIES=${RECIPIENT} ./scripts/trustline.sh to add it." >&2
+if [ -n "${TO:-}" ]; then
+  echo "==> Withdrawing ${HELD} smallest units from ${RECIPIENT} to ${TO}"
+  invoke withdraw_held_to --recipient "${RECIPIENT}" --to "${TO}"
+else
+  echo "==> Withdrawing ${HELD} smallest units to ${RECIPIENT}"
+  invoke withdraw_held --recipient "${RECIPIENT}" --token "${TOKEN}"
 fi
 
-echo "==> Withdrawing ${HELD} smallest units to ${RECIPIENT}"
-invoke withdraw_held --recipient "${RECIPIENT}" --token "${USDC_TOKEN}"
-
 echo "==> Reading back the held balance"
-HELD_AFTER="$(canonical_amount "$(invoke get_held --recipient "${RECIPIENT}" --token "${USDC_TOKEN}")")"
+HELD_AFTER="$(canonical_amount "$(invoke get_held --recipient "${RECIPIENT}" --token "${TOKEN}")")"
 echo "    held after withdrawal: ${HELD_AFTER}"
 if [ "${HELD_AFTER}" != "0" ]; then
   echo "error: get_held still reports ${HELD_AFTER} after withdraw_held" >&2

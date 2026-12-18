@@ -21,7 +21,8 @@ set -euo pipefail
 # Optional env:
 #   EVENT          one of jar_crtd | splits | jar_xfer | jar_rnm | min_tip |
 #                  tip | tk_allow | tk_dis | tip_hook | reg_set | fee_set |
-#                  pause | resume | adm_xfer | upgrade | all (default: all).
+#                  pause | resume | adm_xfer | upgrade | jar_recov | migrate |
+#                  all (default: all).
 #                  docs/CONTRACT.md has a section per event under "Events" with
 #                  its topics and data fields; the admin events (tk_allow to
 #                  upgrade) share the shape in "Admin events — one shape".
@@ -71,6 +72,18 @@ command -v jq >/dev/null 2>&1 || {
 
 # Events published with the jar id as their second topic. Admin events carry
 # only the event-name topic, so SLUG must not be appended for them.
+JAR_EVENTS=(jar_crtd splits jar_xfer jar_rnm min_tip tip)
+ADMIN_EVENTS=(tk_allow tk_dis tip_hook reg_set fee_set pause resume adm_xfer upgrade jar_recov migrate)
+VALID_EVENTS=("${JAR_EVENTS[@]}" "${ADMIN_EVENTS[@]}")
+
+is_jar_event() {
+  local e
+  for e in "${JAR_EVENTS[@]}"; do
+    [ "${e}" = "$1" ] && return 0
+  done
+  return 1
+}
+
 if [ "${EVENT}" != "all" ]; then
   ok=0
   for e in "${VALID_EVENTS[@]}"; do
