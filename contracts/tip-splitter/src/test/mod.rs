@@ -502,6 +502,7 @@ mod lifecycle_regressions;
 mod properties;
 mod property_regressions;
 mod recurring;
+mod scripted_session;
 mod splits;
 mod tips;
 mod views;
