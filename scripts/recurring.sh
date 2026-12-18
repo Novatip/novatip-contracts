@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Manage recurring-tip schedules: create, show, cancel and collect.
+# Manage recurring-tip schedules: create, show, update, cancel and collect.
 #
 # A schedule stores a supporter, jar, amount, period and message. Funds move
 # only through collect_recurring, which pulls one due period from the token
@@ -15,6 +15,7 @@ set -euo pipefail
 #   CONTRACT_ID     optional; defaults to .contract-id.<NETWORK>
 #   create:  SLUG, AMOUNT, PERIOD_LEDGERS, and optionally MESSAGE
 #   show/cancel/collect: ID
+#   update:  ID, and AMOUNT and/or MESSAGE
 #
 # Optional env:
 #   SUPPORTER         identity whose address is the supporter (default: SOURCE)
@@ -23,6 +24,7 @@ set -euo pipefail
 #
 # Usage:  ./scripts/recurring.sh create
 #         ID=1 ./scripts/recurring.sh show
+#         ID=1 AMOUNT=200000 ./scripts/recurring.sh update
 #         ID=1 ./scripts/recurring.sh cancel
 #         ID=1 ./scripts/recurring.sh collect
 
@@ -39,9 +41,9 @@ command -v jq >/dev/null 2>&1 || {
 
 ACTION="${1:-}"
 case "${ACTION}" in
-  create | show | cancel | collect) ;;
+  create | show | update | cancel | collect) ;;
   *)
-    echo "usage: $0 {create|show|cancel|collect}" >&2
+    echo "usage: $0 {create|show|update|cancel|collect}" >&2
     exit 1
     ;;
 esac
@@ -166,6 +168,31 @@ show_schedule() {
   invoke get_recurring --id "${ID}" | jq .
 }
 
+update_schedule() {
+  require_env ID
+  require_positive_int ID "${ID}"
+  if [ -z "${AMOUNT:-}" ] && [ -z "${MESSAGE:-}" ]; then
+    echo "error: update requires AMOUNT and/or MESSAGE" >&2
+    exit 1
+  fi
+
+  local before amount message
+  before=$(invoke get_recurring --id "${ID}")
+  amount="${AMOUNT:-$(printf '%s' "${before}" | jq -r '.amount')}"
+  message="${MESSAGE:-$(printf '%s' "${before}" | jq -r '.message')}"
+  require_positive_int AMOUNT "${amount}"
+  if [ "$(printf '%s' "${message}" | wc -c | tr -d '[:space:]')" -gt 280 ]; then
+    echo "error: MESSAGE must be at most 280 bytes" >&2
+    exit 1
+  fi
+  echo "==> Schedule ${ID} before update"
+  printf '%s\n' "${before}" | jq .
+  echo "==> Updating schedule ${ID}"
+  invoke update_recurring --id "${ID}" --amount "${amount}" --message "${message}"
+  echo "==> Schedule ${ID} after update"
+  invoke get_recurring --id "${ID}" | jq .
+}
+
 cancel_schedule() {
   require_env ID
   require_positive_int ID "${ID}"
@@ -224,6 +251,7 @@ collect_schedule() {
 case "${ACTION}" in
   create) create_schedule ;;
   show) show_schedule ;;
+  update) update_schedule ;;
   cancel) cancel_schedule ;;
   collect) collect_schedule ;;
 esac
