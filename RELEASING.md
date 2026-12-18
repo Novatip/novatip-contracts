@@ -74,10 +74,19 @@ The crate version lives in `contracts/tip-splitter/Cargo.toml` (currently
    - the changelog section for that version as the release notes,
    plus a build provenance attestation. Building the same tag twice
    produces the same hash (pinned toolchain + CLI + `Cargo.lock`).
-7. **Record the hash**: the released SHA-256 lives in the GitHub release
+7. **Run the schema migration after upgrade**: once the new Wasm is live,
+   submit the admin `migrate` invocation and verify the stored schema version:
+   ```bash
+   stellar contract invoke --id <CONTRACT_ID> --source "$ADMIN" --network testnet -- migrate
+   stellar contract invoke --id <CONTRACT_ID> --source "$ADMIN" --network testnet -- get_schema_version
+   ```
+   If `migrate` fails, inspect the transaction result and release notes before
+   retrying. Restore the previous Wasm when the upgrade is still reversible, or
+   run the documented migration repair before accepting traffic.
+8. **Record the hash**: the released SHA-256 lives in the GitHub release
    — both as the `.sha256` asset and in the release notes. Do not paste
    hashes into the README; the release page is the source of truth.
-8. **Deploy to testnet from the published artifact** — never from a local
+9. **Deploy to testnet from the published artifact** — never from a local
    build:
    ```bash
    gh release download vX.Y.Z --pattern 'tip_splitter.optimized.wasm*'
@@ -85,7 +94,7 @@ The crate version lives in `contracts/tip-splitter/Cargo.toml` (currently
    stellar contract deploy --wasm tip_splitter.optimized.wasm \
      --source "$SOURCE" --network testnet -- --admin "$ADMIN" --token "$USDC_TOKEN"
    ```
-9. **Update the `Network Deployments` table in `README.md`** with the new
+10. **Update the `Network Deployments` table in `README.md`** with the new
    testnet contract id, source commit/tag, and status, verify the live
    deployment against the release, and open the consumer updates that need the
    new id (`novatip-sdk`, `novatip-backend`, `novatip-web`):

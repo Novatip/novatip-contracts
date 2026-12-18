@@ -2,6 +2,7 @@
 set -euo pipefail
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
+. "${NOVATIP_ROOT}/scripts/lib/events.sh"
 
 # List events published by a deployed tip_splitter contract, with the topic
 # filters computed correctly instead of hand-encoded.
