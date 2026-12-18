@@ -19,9 +19,16 @@ on:
       - 'contracts/**'
       - 'examples/**'
       - '.github/workflows/e2e.yml'
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 0'
 
 env:
   CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
   # One definition of the jar that the tip and both assertions read, so the
   # create / tip / assert steps cannot drift apart.
   JAR_ID: '@testjar'
@@ -45,9 +52,6 @@ jobs:
 
       - name: Show toolchain
         run: rustup show
-
-      - name: Add wasm target
-        run: rustup target add wasm32-unknown-unknown
 
       - name: Install Stellar CLI
         run: |
@@ -251,6 +255,64 @@ jobs:
           echo "recipient3 balance: ${BAL3}, still held: ${HELD}"
           test "${BAL3}" = "1000000" || { echo "FAIL: recipient3 expected 1000000, got ${BAL3}"; exit 1; }
           test "${HELD}" = "0" || { echo "FAIL: held should be cleared, got ${HELD}"; exit 1; }
+
+      - name: Tip many via tip-many.sh with two jars
+        run: |
+          set -euo pipefail
+          export NETWORK=local
+          export SOURCE=deployer
+          export JAR_ID="@testjar"
+          export JAR2_ID="@testjar2"
+          # Create a second jar
+          export OWNER=$(stellar keys address creator)
+          export SLUG="@testjar2"
+          export SPLITS='[{"to":"'$(stellar keys address recipient1)'","bps":6000},{"to":"'$(stellar keys address recipient2)'","bps":4000}]'
+          ./scripts/create-jar.sh
+          # Send tips to both jars in one batch
+          TIPS="[{\"jar_id\":\"@testjar\",\"amount\":3000000,\"message\":\"batch tip 1\"},{\"jar_id\":\"@testjar2\",\"amount\":3000000,\"message\":\"batch tip 2\"}]"
+          ./scripts/tip-many.sh
+
+      - name: Change recipient via change_recipient
+        run: |
+          set -euo pipefail
+          export NETWORK=local
+          export SOURCE=deployer
+          # Change recipient1 to recipient3 in the testjar splits
+          # First get recipient3 address
+          RECIPIENT3=$(stellar keys address recipient3)
+          stellar contract invoke -q --id "$(cat .contract-id.local)" --source recipient1 --network local -- \
+            change_recipient --jar_id "@testjar" --old "$(stellar keys address recipient1)" --new "${RECIPIENT3}"
+
+      - name: Withdraw held to a different address via withdraw_held_to
+        run: |
+          set -euo pipefail
+          export NETWORK=local
+          export SOURCE=deployer
+          RECIPIENT3=$(stellar keys address recipient3)
+          # Withdraw held funds from recipient3 to deployer
+          stellar contract invoke -q --id "$(cat .contract-id.local)" --source recipient3 --network local -- \
+            withdraw_held_to --recipient "${RECIPIENT3}" --to "$(stellar keys address deployer)"
+
+      - name: Create recurring schedule and collect after advancing ledgers
+        run: |
+          set -euo pipefail
+          export NETWORK=local
+          export SOURCE=deployer
+          export SLUG="@recurringjar"
+          export AMOUNT=1000000
+          export PERIOD_LEDGERS=10
+          export CONTRACT_ID="$(cat .contract-id.local)"
+          # Create the recurring schedule (supporter = deployer)
+          ./scripts/recurring.sh create
+          # Advance ledgers past the due period
+          for _ in $(seq 1 15); do
+            LEDGER=$(curl -sf -X POST -H 'Content-Type: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"fetchLedger","params":{"ledger":1}}' \
+              http://localhost:8000/soroban/rpc || true)
+            sleep 2
+          done
+          # Collect the recurring schedule
+          ./scripts/recurring.sh collect
 
       # Last, so failure() has something to have seen: the network's own log is
       # the first thing you want when a transaction is rejected, and it is gone
