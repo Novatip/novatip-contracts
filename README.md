@@ -51,12 +51,16 @@ set -a; source .env; set +a
 ./scripts/tip.sh             # send AMOUNT of the jar's token to every recipient
 ./scripts/transfer-jar.sh    # hand a jar to NEW_OWNER
 ./scripts/set-min-tip.sh     # set a jar's minimum tip, or clear it
+./scripts/set-max-tip.sh     # set a jar's maximum tip, or clear it
 ./scripts/set-fee.sh         # set the protocol fee (default 100 bps = 1%)
+./scripts/fee-recipient.sh   # set or clear the protocol fee recipient
+./scripts/token-policy.sh    # inspect or set a jar's default-token-only flag
 ./scripts/set-hook.sh        # set or clear the post-tip hook contract
 ./scripts/set-registrar.sh   # set or clear the jar-creation registrar
 ./scripts/pause-jar.sh       # pause or resume tipping (PAUSED=true|false)
 ./scripts/lock-splits.sh     # lock splits, or print the multisigner unlock flow
 ./scripts/leave-jar.sh       # remove SOURCE from a jar's recipient splits
+./scripts/recipient-removal.sh # request, cancel, execute or inspect recovery
 ./scripts/rename-jar.sh      # rename a jar (SLUG -> NEW_SLUG)
 ./scripts/delete-jar.sh      # delete a jar after typing its slug to confirm
 ./scripts/recurring.sh       # create, show, cancel or collect recurring tips
@@ -74,12 +78,16 @@ set -a; source .env; set +a
 | `tip.sh` | `NETWORK`, `SOURCE`, `JAR_ID`, `AMOUNT`, and optionally `FROM`, `MESSAGE`, `REFERENCE`, `TOKEN` | `tip` takes the tipper and the message text as arguments; `FROM` defaults to `SOURCE` (only the submitting identity can sign) and `MESSAGE` to a placeholder, since the CLI rejects an empty message. `REFERENCE` (64 hex chars) routes via `tip_with_ref`, and `TOKEN` (`C...`) routes via `tip_in_token` |
 | `transfer-jar.sh` | `NETWORK`, `SOURCE`, `SLUG`, `NEW_OWNER` | Reads and prints the jar's current owner first, so a wrong `SOURCE` or contract is visible before the hand-over |
 | `set-min-tip.sh` | `NETWORK`, `SOURCE`, `SLUG`, and optionally `MIN_TIP` | `MIN_TIP` is a positive integer in the token's smallest unit. Unset or `none` **clears** the minimum — which means invoking without the `--min_amount` flag at all, the only way to send `Option::None`. Zero, negative and non-numeric values are rejected locally |
+| `set-max-tip.sh` | `NETWORK`, `SOURCE`, `SLUG`, and optionally `MAX_TIP` | Sets or clears the maximum, rejects non-positive/non-integer values, and refuses a maximum below the current minimum before signing |
 | `set-fee.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `FEE_BPS` | Sets the protocol fee taken from every tip before the split. `FEE_BPS` defaults to `100` (1%); `0` turns the fee off; above `500` (5%) is rejected locally and by the contract. Reads the value back |
+| `fee-recipient.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `FEE_RECIPIENT` | Sets or clears the fee recipient, names the admin when clearing, and warns when the recipient lacks the default token trustline |
+| `token-policy.sh` | `NETWORK`, `SOURCE`, `SLUG`, `DEFAULT_ONLY=true|false|status` | Prints the flag and allowed tokens before and after a change; `status` is read-only |
 | `set-hook.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `HOOK` | Sets the post-tip hook contract (`C...`) or clears it when `HOOK` is unset or `none` (omitting `--hook` to pass `Option::None`). Reads `get_tip_hook` back |
 | `set-registrar.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `REGISTRAR` | Sets the jar registrar (`G...` or `C...`) or clears it when `REGISTRAR` is unset or `none` (omitting `--registrar` to pass `Option::None`). Reads `get_registrar` back |
 | `pause-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `PAUSED=true|false` | Pauses or resumes tipping and reads the resulting state back |
 | `lock-splits.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `ACTION=lock|unlock` | Locks splits and verifies the state. Unlock requires the owner and every current recipient to sign; `ACTION=unlock` prints build, signing, and submission instructions without submitting an incomplete transaction |
 | `leave-jar.sh` | `NETWORK`, `SOURCE` (the recipient), `SLUG`, and optionally `RECIPIENT` | Defaults `RECIPIENT` to the source identity address, checks membership, and prints splits before and after leaving |
+| `recipient-removal.sh` | `NETWORK`, `SOURCE`, `SLUG`, `ACTION=request|cancel|execute|status` | Manages the delayed locked-jar recovery flow; status shows recipient, ready ledger, current ledger and remaining ledgers, while execute refuses early |
 | `rename-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `NEW_SLUG` | Validates `NEW_SLUG` with the contract's canonical slug rule, fails early if it is taken, and reads the jar back under the new slug |
 | `delete-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, and optionally `YES=1` | Prints the jar and its totals, requires typing the slug to confirm (skipped with `YES=1`), deletes it, and confirms `jar_exists` is false |
 | `recurring.sh` | `NETWORK`, `SOURCE`, and a subcommand: `create` (`SLUG`, `AMOUNT`, `PERIOD_LEDGERS`), `show` / `cancel` / `collect` (`ID`) | `create` prints the token `approve` command with the tip splitter as spender and an expiration ledger; `collect` explains `NotDue` with the schedule's next due ledger; every call validates input locally and reads the result back |
