@@ -57,6 +57,7 @@ set -a; source .env; set +a
 ./scripts/pause-jar.sh       # pause or resume tipping (PAUSED=true|false)
 ./scripts/lock-splits.sh     # lock splits, or print the multisigner unlock flow
 ./scripts/leave-jar.sh       # remove SOURCE from a jar's recipient splits
+./scripts/change-recipient.sh # replace SOURCE with NEW_RECIPIENT in a jar
 ./scripts/rename-jar.sh      # rename a jar (SLUG -> NEW_SLUG)
 ./scripts/delete-jar.sh      # delete a jar after typing its slug to confirm
 ./scripts/recurring.sh       # create, show, cancel or collect recurring tips
@@ -65,6 +66,7 @@ set -a; source .env; set +a
 ./scripts/allowlist.sh       # allow, disallow or check a token (ACTION=...)
 ./scripts/pause-contract.sh  # pause, resume or inspect contract tipping
 ./scripts/transfer-admin.sh  # hand admin control to a verified account
+./scripts/check-events.sh    # verify events.sh covers every contract topic
 ```
 
 | Script | Needs | Notes |
@@ -80,6 +82,7 @@ set -a; source .env; set +a
 | `pause-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `PAUSED=true|false` | Pauses or resumes tipping and reads the resulting state back |
 | `lock-splits.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `ACTION=lock|unlock` | Locks splits and verifies the state. Unlock requires the owner and every current recipient to sign; `ACTION=unlock` prints build, signing, and submission instructions without submitting an incomplete transaction |
 | `leave-jar.sh` | `NETWORK`, `SOURCE` (the recipient), `SLUG`, and optionally `RECIPIENT` | Defaults `RECIPIENT` to the source identity address, checks membership, and prints splits before and after leaving |
+| `change-recipient.sh` | `NETWORK`, `SOURCE` (the old recipient), `SLUG`, `NEW_RECIPIENT` | Resolves the new identity, refuses missing/non-member/duplicate recipients before signing, and prints splits before and after |
 | `rename-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `NEW_SLUG` | Validates `NEW_SLUG` with the contract's canonical slug rule, fails early if it is taken, and reads the jar back under the new slug |
 | `delete-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, and optionally `YES=1` | Prints the jar and its totals, requires typing the slug to confirm (skipped with `YES=1`), deletes it, and confirms `jar_exists` is false |
 | `recurring.sh` | `NETWORK`, `SOURCE`, and a subcommand: `create` (`SLUG`, `AMOUNT`, `PERIOD_LEDGERS`), `show` / `cancel` / `collect` (`ID`) | `create` prints the token `approve` command with the tip splitter as spender and an expiration ledger; `collect` explains `NotDue` with the schedule's next due ledger; every call validates input locally and reads the result back |
