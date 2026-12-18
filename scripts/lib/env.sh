@@ -66,6 +66,22 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   exit 0
 fi
 
+# Shared simulation mode for every script that uses this bootstrap. The
+# command is printed exactly as it will be sent, then Stellar simulates it
+# with --send=no. Read-only calls are harmlessly simulated as well.
+if [ "${DRY_RUN:-}" = "1" ]; then
+  stellar() {
+    if [ "${1:-}" = "contract" ] && [ "${2:-}" = "invoke" ]; then
+      printf 'DRY RUN:'
+      printf ' %q' stellar contract invoke --send=no "${@:3}"
+      printf '\n'
+      command stellar contract invoke --send=no "${@:3}"
+    else
+      command stellar "$@"
+    fi
+  }
+fi
+
 # Fail with a readable message instead of a bare parameter-expansion error
 # when a required setting is missing from both the environment and .env.
 require_env() {

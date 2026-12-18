@@ -1130,6 +1130,14 @@ impl TipSplitter {
         );
     }
 
+    /// Return the pending unreachable-recipient removal, if one exists.
+    pub fn get_pending_recipient_removal(env: Env, jar_id: String) -> Option<PendingRemoval> {
+        Self::load_jar(&env, &jar_id);
+        env.storage()
+            .persistent()
+            .get(&DataKey::PendingRemoval(jar_id))
+    }
+
     /// Execute an announced removal once its delay has elapsed (#239). Owner
     /// only. The departed share goes to the last remaining recipient, as in
     /// `leave_jar`, and the lock stays on. Fails with `RemovalNotRequested` if
