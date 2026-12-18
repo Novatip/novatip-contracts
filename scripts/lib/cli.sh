@@ -46,3 +46,15 @@ require_stellar_cli() {
     exit 1
   fi
 }
+
+# Run a contract invocation with an explicit simulation mode when requested.
+stellar_contract_invoke() {
+  if [ "${DRY_RUN:-}" = "1" ]; then
+    printf 'DRY RUN:'
+    printf ' %q' stellar contract invoke --send=no "$@"
+    printf '\n'
+    command stellar contract invoke --send=no "$@"
+  else
+    command stellar contract invoke "$@"
+  fi
+}

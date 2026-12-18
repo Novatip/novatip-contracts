@@ -64,6 +64,15 @@ echo "    SHA-256: ${LOCAL_HASH}"
 echo "==> version() before upgrade"
 invoke version
 
+if [ "${DRY_RUN:-}" = "1" ]; then
+  printf 'DRY RUN:'
+  printf ' %q' stellar contract upload --send=no --wasm "${WASM}" --source "${SOURCE}" --network "${NETWORK}"
+  printf '\nDRY RUN:'
+  printf ' %q' stellar contract invoke --send=no --id "${CONTRACT_ID}" --source "${SOURCE}" --network "${NETWORK}" -- upgrade --new_wasm_hash "${LOCAL_HASH}"
+  printf '\n'
+  exit 0
+fi
+
 # Upload first: a hash cannot be used by upgrade until the code is installed.
 echo "==> Uploading wasm to ${NETWORK}"
 UPLOAD_OUTPUT=$(stellar contract upload \
@@ -120,5 +129,11 @@ fi
 
 echo "==> version() after upgrade"
 invoke version
+
+if [ "${MIGRATE:-}" = "1" ]; then
+  echo "==> MIGRATE=1: finalizing the schema migration"
+  NETWORK="${NETWORK}" SOURCE="${SOURCE}" CONTRACT_ID="${CONTRACT_ID}" \
+    "${NOVATIP_ROOT}/scripts/migrate.sh"
+fi
 
 echo "==> Done. ${CONTRACT_ID} now runs wasm ${LOCAL_HASH}."

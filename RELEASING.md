@@ -94,6 +94,11 @@ The crate version lives in `contracts/tip-splitter/Cargo.toml` (currently
    stellar contract info interface --id <CONTRACT_ID> --network testnet
    ```
 
+10. **Run the storage migration when the release changes schema.** After the
+    upgraded wasm is live, run `MIGRATE=1 ./scripts/upgrade.sh` or invoke
+    `./scripts/migrate.sh` separately as the contract admin. The command is
+    idempotent and prints the `migrate` event.
+
 ## Checking a deployment against the release
 
 ```bash
