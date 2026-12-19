@@ -22,9 +22,12 @@ set -euo pipefail
 #         AMOUNT=100000 ./scripts/jar-info.sh
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
+. "${NOVATIP_ROOT}/scripts/lib/cli.sh"
 
 require_env NETWORK SOURCE SLUG
 require_contract_id
+require_stellar_cli
+command -v jq >/dev/null 2>&1 || { echo "error: jq is required" >&2; exit 1; }
 
 invoke() {
   stellar contract invoke \
@@ -36,7 +39,7 @@ invoke() {
 
 # get_jar panics with Error(Contract, #3) for a free slug; translate that into
 # one readable line instead of the CLI's raw error dump.
-if ! JAR=$(invoke get_jar --jar_id "${SLUG}" 2>&1); then
+if ! JAR=$(invoke get_jar_info --jar_id "${SLUG}" 2>&1); then
   if grep -q 'Error(Contract, #3)' <<<"${JAR}"; then
     echo "no jar named ${SLUG} on ${CONTRACT_ID} (${NETWORK})" >&2
     exit 1
@@ -49,20 +52,30 @@ fi
 echo "Jar ${SLUG} on ${CONTRACT_ID} (${NETWORK})"
 echo "  owner: $(jq -r '.owner' <<<"${JAR}")"
 
-if ! MIN_TIP=$(invoke get_min_tip_amount --jar_id "${SLUG}" 2>&1); then
-  echo "error: reading the minimum tip amount failed:" >&2
-  echo "${MIN_TIP}" >&2
-  exit 1
-fi
-if [ "$(jq -r 'type' <<<"${MIN_TIP}")" = "null" ] || [ "${MIN_TIP}" = "null" ]; then
+MIN_TIP=$(jq -r '.min_tip_amount // "null"' <<<"${JAR}")
+if [ "${MIN_TIP}" = "null" ]; then
   echo "  minimum tip: none"
 else
   echo "  minimum tip: ${MIN_TIP} stroops"
 fi
+echo "  maximum tip: $(jq -r '.max_tip_amount // "none"' <<<"${JAR}")"
+echo "  default token only: $(jq -r '.default_token_only // false' <<<"${JAR}")"
+echo "  pending removal: $(jq -c '.pending_removal // null' <<<"${JAR}")"
 
-echo "  recipients ($(jq -r '.splits | length' <<<"${JAR}}"):"
+echo "  recipients ($(jq -r '.splits | length' <<<"${JAR}") ):"
 jq -r '.splits[] | "    - \(.to)  (\(.bps / 100)%)"' <<<"${JAR}"
 echo "  total percentage: $(jq -r '[.splits[].bps] | add / 100' <<<"${JAR}")%"
+
+TOKENS=$(invoke get_allowed_tokens | jq -r '.[]')
+while IFS= read -r recipient; do
+  while IFS= read -r token; do
+    [ -n "${token}" ] || continue
+    held=$(invoke get_held --recipient "${recipient}" --token "${token}")
+    if [ "$(printf '%s' "${held}" | tr -d '[:space:]_\",')" != "0" ]; then
+      echo "  held: ${recipient} / ${token}: ${held}"
+    fi
+  done <<<"${TOKENS}"
+done < <(jq -r '.splits[].to' <<<"${JAR}")
 
 if ! JAR_STATE=$(invoke get_jar_state --jar_id "${SLUG}" 2>&1); then
   echo "error: reading the jar state failed:" >&2

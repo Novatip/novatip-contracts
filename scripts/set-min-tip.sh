@@ -31,10 +31,12 @@ set -euo pipefail
 # by the contract with `InvalidMinimumAmount`, and leaving the flag out is the only
 # way back to the "no floor" default.
 
-: "${NETWORK:?set NETWORK}"
-: "${SOURCE:?set SOURCE}"
-: "${SLUG:?set SLUG}"
+. "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
+. "${NOVATIP_ROOT}/scripts/lib/cli.sh"
+
+require_env NETWORK SOURCE SLUG
 require_contract_id
+require_stellar_cli
 
 # Build the method argument list. `set -u` friendly: MIN_TIP is allowed to be
 # unset, which means "clear".
