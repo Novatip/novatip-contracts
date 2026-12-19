@@ -2166,3 +2166,28 @@ fn rename_jar_needs_only_the_owner_when_no_registrar_is_set() {
     client.rename_jar(&old_id, &new_id);
     assert!(client.jar_exists(&new_id));
 }
+
+#[test]
+fn ownership_changes_reject_an_allowlisted_non_default_token() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let eurc = env
+        .register_stellar_asset_contract_v2(s.admin.clone())
+        .address();
+    client.allow_token(&eurc);
+
+    let owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@token-owner");
+    solo_jar(env, &client, "@token-owner", &owner, &Address::generate(env));
+
+    assert_eq!(
+        client.try_transfer_jar_ownership(&jar_id, &eurc),
+        Err(Ok(Error::InvalidRecipient.into()))
+    );
+    assert_eq!(
+        client.try_admin_recover_jar(&jar_id, &eurc),
+        Err(Ok(Error::InvalidRecipient.into()))
+    );
+    assert_eq!(client.get_jar(&jar_id).owner, owner);
+}
