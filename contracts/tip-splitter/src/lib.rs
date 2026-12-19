@@ -770,12 +770,20 @@ impl TipSplitter {
         admin
     }
 
-    /// Allow a token; admin authorization is required.
-    /// Errors: authorization, token-limit, and duplicate-token errors are checked in order.
+    /// Allow a token; admin authorization is required. Allowing a token that is
+    /// already allowed does nothing and publishes no event.
+    /// Errors: authorization, token-contract, and token-limit errors are checked in order.
     pub fn allow_token(env: Env, token: Address) {
         let admin = Self::require_admin(&env);
-        Self::require_token_contract(&env, &token);
         let mut list = Self::allowed_tokens(&env);
+        let allowed = env
+            .storage()
+            .instance()
+            .has(&DataKey::AllowedToken(token.clone()));
+        if allowed && list.contains(&token) {
+            return;
+        }
+        Self::require_token_contract(&env, &token);
         if !list.contains(&token) {
             if list.len() >= MAX_ALLOWED_TOKENS {
                 panic_with_error!(&env, Error::TooManyAllowedTokens);
@@ -798,17 +806,25 @@ impl TipSplitter {
     }
 
     /// Remove a non-default token from the allowlist; admin authorization is required.
-    /// Errors: authorization, default-token, and missing-token errors are checked in order.
+    /// Disallowing a token that is not allowed does nothing and publishes no event.
+    /// Errors: authorization and default-token errors are checked in order.
     pub fn disallow_token(env: Env, token: Address) {
         let admin = Self::require_admin(&env);
         let default: Address = Self::get_token(env.clone());
         if token == default {
             panic_with_error!(&env, Error::CannotDisallowDefault);
         }
+        let mut list = Self::allowed_tokens(&env);
+        let allowed = env
+            .storage()
+            .instance()
+            .has(&DataKey::AllowedToken(token.clone()));
+        if !allowed && !list.contains(&token) {
+            return;
+        }
         env.storage()
             .instance()
             .remove(&DataKey::AllowedToken(token.clone()));
-        let mut list = Self::allowed_tokens(&env);
         if let Some(i) = list.first_index_of(&token) {
             list.remove(i);
             env.storage().instance().set(&DataKey::AllowedTokens, &list);

@@ -333,6 +333,27 @@ fn disallow_rejects_the_default_token() {
     );
 }
 
+#[test]
+fn repeat_allowlist_calls_publish_no_event() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let eurc = env
+        .register_stellar_asset_contract_v2(s.admin.clone())
+        .address();
+    let count = |topic| events_for(env, &s.contract, topic).len();
+
+    client.allow_token(&eurc);
+    assert_eq!(count(symbol_short!("tk_allow")), 1);
+    client.allow_token(&eurc);
+    assert_eq!(count(symbol_short!("tk_allow")), 0);
+
+    client.disallow_token(&eurc);
+    assert_eq!(count(symbol_short!("tk_dis")), 1);
+    client.disallow_token(&eurc);
+    assert_eq!(count(symbol_short!("tk_dis")), 0);
+}
+
 /// Only the admin may set or clear the hook, and every change publishes a
 /// `tip_hook` event naming the admin who authorised it.
 #[test]
