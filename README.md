@@ -65,6 +65,7 @@ set -a; source .env; set +a
 ./scripts/rename-jar.sh      # rename a jar (SLUG -> NEW_SLUG)
 ./scripts/delete-jar.sh      # delete a jar after typing its slug to confirm
 ./scripts/recurring.sh       # create, show, cancel or collect recurring tips
+./scripts/holders.sh         # list recipients with non-zero held balances
 ./scripts/jar-info.sh        # inspect a jar and its held recipient balances
 ./scripts/upgrade.sh         # upload a wasm and upgrade the deployed contract
 ./scripts/migrate.sh         # run the post-upgrade storage migration
@@ -98,6 +99,8 @@ set -a; source .env; set +a
 | `rename-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, `NEW_SLUG` | Validates `NEW_SLUG` with the contract's canonical slug rule, fails early if it is taken, and reads the jar back under the new slug |
 | `delete-jar.sh` | `NETWORK`, `SOURCE` (the jar owner), `SLUG`, and optionally `YES=1` | Prints the jar and its totals, requires typing the slug to confirm (skipped with `YES=1`), deletes it, and confirms `jar_exists` is false |
 | `recurring.sh` | `NETWORK`, `SOURCE`, and a subcommand: `create` (`SLUG`, `AMOUNT`, `PERIOD_LEDGERS`), `show` / `cancel` / `collect` (`ID`) | `create` prints the token `approve` command with the tip splitter as spender and an expiration ledger; `collect` explains `NotDue` with the schedule's next due ledger; every call validates input locally and reads the result back |
+| `holders.sh` | `NETWORK`, `SOURCE`, and optionally `START_LEDGER`, `END_LEDGER`, `WINDOW`, `PAGE_SIZE` | Pages the event window, finds recipients in held-tip and `fee_held` events, and reports non-zero held balances for every allowed token |
+| `tip-many.sh` | `NETWORK`, `SOURCE`, and `TIPS` or `BATCH_FILE` | Accepts the existing JSON batch or CSV rows `slug,amount,message,reference`; validates every CSV row and the deployed `max_batch_tips` before sending anything |
 | `upgrade.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `WASM`, `CONFIRM_MAINNET=1` | Builds this checkout or takes `WASM`, uploads it, checks the returned hash, requires a typed confirmation on mainnet, calls `upgrade`, verifies the deployed wasm hash, and prints `version()` before and after |
 | `withdraw-held.sh` | `NETWORK`, `SOURCE` (the recipient), `RECIPIENT`, and optionally `TOKEN`, `TO`, or legacy `USDC_TOKEN` | Without `TOKEN`, lists non-zero held balances for every allowed token. With `TO`, uses `withdraw_held_to` for the default token and reads the balance back |
 | `recover-jar.sh` | `NETWORK`, `SOURCE` (admin), `SLUG`, `NEW_OWNER` | Prints the jar owner, splits and totals, requires typing the slug, blocks mainnet without `CONFIRM_MAINNET=1`, and prints the recovery event |
@@ -116,6 +119,9 @@ simulate it with `--send=no` before broadcasting.
 
 `set-min-tip.sh` reads the value back afterwards, since the CLI prints nothing
 on success and clearing a jar that already had no floor is a silent no-op.
+
+`recurring.sh update` requires `ID` and at least one of `AMOUNT` or `MESSAGE`,
+then prints the schedule before and after the update.
 
 ### Create and read a multi-recipient jar on testnet
 

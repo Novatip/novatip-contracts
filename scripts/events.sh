@@ -72,7 +72,7 @@ command -v jq >/dev/null 2>&1 || {
 
 # Events published with the jar id as their second topic. Admin events carry
 # only the event-name topic, so SLUG must not be appended for them.
-JAR_EVENTS=(jar_crtd splits jar_xfer jar_rnm min_tip tip)
+JAR_EVENTS=(jar_crtd splits jar_xfer jar_rnm min_tip tip fee_held recr_add recr_del recr_upd)
 ADMIN_EVENTS=(tk_allow tk_dis tip_hook reg_set fee_set pause resume adm_xfer upgrade jar_recov migrate)
 VALID_EVENTS=("${JAR_EVENTS[@]}" "${ADMIN_EVENTS[@]}")
 

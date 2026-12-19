@@ -25,6 +25,8 @@ jobs:
 
       - name: Run shellcheck
         run: shellcheck scripts/*.sh scripts/lib/*.sh
+      - name: Run script validation tests
+        run: bash tests/scripts-validation.sh
 
   # The Stellar CLI does not ship with the plain-rust CI above, so this job
   # installs a pinned version — the minimum version required by the scripts,
