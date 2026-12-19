@@ -359,6 +359,40 @@ fn alternate_token_fee_is_paid_in_that_token_and_event_names_the_asset() {
     );
 }
 
+/// #409: a fee recipient that cannot receive an alternate token must not make
+/// `tip_in_token` fail; the fee is escrowed for later withdrawal instead.
+#[test]
+fn alternate_token_fee_for_recipient_without_trustline_is_held() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let other = env.register(TestToken, ());
+    let other_token = TestTokenClient::new(env, &other);
+    let owner = Address::generate(env);
+    let recipient = Address::generate(env);
+    let fee_recipient = Address::generate(env);
+    let tipper = Address::generate(env);
+    let jar = one_jar(env, &client, "@fee-no-trustline", &recipient);
+
+    other_token.mint(&tipper, &1_000);
+    other_token.block(&fee_recipient);
+    client.allow_token(&other);
+    client.set_fee_bps(&100);
+    client.set_fee_recipient(&Some(fee_recipient.clone()));
+
+    client.tip_in_token(
+        &tipper,
+        &jar,
+        &other,
+        &500,
+        &String::from_str(env, "alternate fee"),
+    );
+
+    assert_eq!(other_token.balance(&recipient), 495);
+    assert_eq!(other_token.balance(&tipper), 500);
+    assert_eq!(client.get_held(&fee_recipient, &other), 5);
+}
+
 #[test]
 fn alternate_token_undeliverable_share_is_held_and_event_marks_it() {
     let s = setup();
