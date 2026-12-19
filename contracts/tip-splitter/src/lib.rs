@@ -714,6 +714,8 @@ pub struct RecurringUpdatedEvent {
 
 #[contractimpl]
 impl TipSplitter {
+    /// Initialize the contract; `admin` authorizes the initial configuration.
+    /// Errors: initialization and token validation errors are raised in check order.
     pub fn __constructor(env: Env, admin: Address, token: Address) {
         // The admin manages privileged operations (fees, pause, hooks, allowlist)
         // while the token address represents the Stellar Asset Contract that all tips
@@ -768,6 +770,8 @@ impl TipSplitter {
         admin
     }
 
+    /// Allow a token; admin authorization is required.
+    /// Errors: authorization, token-limit, and duplicate-token errors are checked in order.
     pub fn allow_token(env: Env, token: Address) {
         let admin = Self::require_admin(&env);
         Self::require_token_contract(&env, &token);
@@ -793,6 +797,8 @@ impl TipSplitter {
         );
     }
 
+    /// Remove a non-default token from the allowlist; admin authorization is required.
+    /// Errors: authorization, default-token, and missing-token errors are checked in order.
     pub fn disallow_token(env: Env, token: Address) {
         let admin = Self::require_admin(&env);
         let default: Address = Self::get_token(env.clone());
@@ -851,6 +857,8 @@ impl TipSplitter {
         true
     }
 
+    /// Create a jar; `owner` and an optional registrar authorize the operation.
+    /// Errors: pause, registrar, slug, split, and duplicate-jar checks run in order.
     pub fn create_jar(env: Env, owner: Address, jar_id: String, splits: Vec<Split>) {
         owner.require_auth();
         if !Self::is_valid_jar_id(&jar_id) {
@@ -894,6 +902,8 @@ impl TipSplitter {
         );
     }
 
+    /// Replace a jar's splits; the jar owner authorizes the operation.
+    /// Errors: missing jar, authorization, lock, and split validation checks run in order.
     pub fn update_splits(env: Env, jar_id: String, splits: Vec<Split>) {
         let jar = Self::load_jar(&env, &jar_id);
         jar.owner.require_auth();
@@ -993,6 +1003,8 @@ impl TipSplitter {
         );
     }
 
+    /// Lock a jar's splits; the jar owner authorizes the operation.
+    /// Errors: missing jar, authorization, and already-locked checks run in order.
     pub fn lock_splits(env: Env, jar_id: String) {
         let jar = Self::load_jar(&env, &jar_id);
         jar.owner.require_auth();
@@ -1171,6 +1183,8 @@ impl TipSplitter {
         );
     }
 
+    /// Return whether a jar's splits are locked; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown jar.
     pub fn is_splits_locked(env: Env, jar_id: String) -> bool {
         let jar = Self::load_jar(&env, &jar_id);
         jar.locked
@@ -1200,11 +1214,15 @@ impl TipSplitter {
         );
     }
 
+    /// Return whether a jar is paused; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown jar.
     pub fn is_jar_paused(env: Env, jar_id: String) -> bool {
         let jar = Self::load_jar(&env, &jar_id);
         jar.paused
     }
 
+    /// Leave a jar's splits; `recipient` authorizes the operation.
+    /// Errors: missing jar, authorization, membership, and split checks run in order.
     pub fn leave_jar(env: Env, jar_id: String, recipient: Address) {
         let jar = Self::load_jar(&env, &jar_id);
         recipient.require_auth();
@@ -1253,6 +1271,8 @@ impl TipSplitter {
         );
     }
 
+    /// Transfer jar ownership; the current owner authorizes the operation.
+    /// Errors: missing jar, invalid owner, and authorization checks run in order.
     pub fn transfer_jar_ownership(env: Env, jar_id: String, new_owner: Address) {
         let jar = Self::load_jar(&env, &jar_id);
         // Issue #94: reject the contract itself or any allowed token as new owner.
@@ -1348,6 +1368,8 @@ impl TipSplitter {
         );
     }
 
+    /// Transfer contract administration; the current admin authorizes the operation.
+    /// Errors: authorization and invalid-admin checks run in order.
     pub fn transfer_admin(env: Env, new_admin: Address) {
         let current_admin = Self::require_admin(&env);
         if current_admin == new_admin {
@@ -1387,6 +1409,8 @@ impl TipSplitter {
         );
     }
 
+    /// Resume contract-wide tipping; the admin authorizes the operation.
+    /// Errors: authorization and state checks run in order.
     pub fn resume(env: Env) {
         let admin = Self::require_admin(&env);
         env.storage().instance().remove(&DataKey::Paused);
@@ -1400,10 +1424,14 @@ impl TipSplitter {
         );
     }
 
+    /// Return whether contract-wide tipping is paused; no authorization is required.
+    /// Errors: none.
     pub fn is_paused(env: Env) -> bool {
         env.storage().instance().has(&DataKey::Paused)
     }
 
+    /// Install an uploaded wasm hash; the admin authorizes the operation.
+    /// Errors: authorization, hash, and upgrade-state checks run in order.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         let admin = Self::require_admin(&env);
 
@@ -1462,6 +1490,8 @@ impl TipSplitter {
         );
     }
 
+    /// Rename a jar; the jar owner authorizes the operation.
+    /// Errors: missing jar, authorization, slug, and duplicate-jar checks run in order.
     pub fn rename_jar(env: Env, jar_id: String, new_jar_id: String) {
         if !Self::is_valid_jar_id(&new_jar_id) {
             panic_with_error!(&env, Error::InvalidJarId);
@@ -1592,6 +1622,8 @@ impl TipSplitter {
         );
     }
 
+    /// Set or clear a jar minimum; the jar owner authorizes the operation.
+    /// Errors: missing jar, authorization, amount, and maximum checks run in order.
     pub fn set_min_tip_amount(env: Env, jar_id: String, min_amount: Option<i128>) {
         let jar = Self::load_jar(&env, &jar_id);
         jar.owner.require_auth();
@@ -1706,10 +1738,14 @@ impl TipSplitter {
             .unwrap_or(false)
     }
 
+    /// Send a default-token tip; `from` authorizes the transfer.
+    /// Errors: pause, jar, amount, token, authorization, and transfer checks run in order.
     pub fn tip(env: Env, from: Address, jar_id: String, amount: i128, message: String) -> u64 {
         Self::tip_inner(env, from, jar_id, amount, message, None)
     }
 
+    /// Send a default-token tip with a reference; `from` authorizes the transfer.
+    /// Errors: the same validation and transfer errors as `tip`, in check order.
     pub fn tip_with_ref(
         env: Env,
         from: Address,
@@ -1721,6 +1757,8 @@ impl TipSplitter {
         Self::tip_inner(env, from, jar_id, amount, message, reference)
     }
 
+    /// Send a batch of tips; each request's `from` authorizes its transfer.
+    /// Errors: pause, batch, jar, amount, authorization, and transfer checks run in order.
     pub fn tip_many(
         env: Env,
         from: Address,
@@ -1808,6 +1846,8 @@ impl TipSplitter {
         )
     }
 
+    /// Send a tip in an allowed token; `from` authorizes the transfer.
+    /// Errors: pause, allowlist, jar, amount, authorization, and transfer checks run in order.
     pub fn tip_in_token(
         env: Env,
         from: Address,
@@ -2127,6 +2167,8 @@ impl TipSplitter {
         seq
     }
 
+    /// Set or clear the post-tip hook; the admin authorizes the operation.
+    /// Errors: authorization and invalid-hook checks run in order.
     pub fn set_tip_hook(env: Env, hook: Option<Address>) {
         let admin = Self::require_admin(&env);
         match &hook {
@@ -2147,6 +2189,8 @@ impl TipSplitter {
         );
     }
 
+    /// Return the configured post-tip hook; no authorization is required.
+    /// Errors: none.
     pub fn get_tip_hook(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::TipHook)
     }
@@ -2174,6 +2218,8 @@ impl TipSplitter {
         );
     }
 
+    /// Set or clear the jar registrar; the admin authorizes the operation.
+    /// Errors: authorization and invalid-registrar checks run in order.
     pub fn set_registrar(env: Env, registrar: Option<Address>) {
         let admin = Self::require_admin(&env);
         match &registrar {
@@ -2194,10 +2240,14 @@ impl TipSplitter {
         );
     }
 
+    /// Return the configured registrar; no authorization is required.
+    /// Errors: none.
     pub fn get_registrar(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::Registrar)
     }
 
+    /// Set the protocol fee; the admin authorizes the operation.
+    /// Errors: authorization and fee-limit checks run in order.
     pub fn set_fee_bps(env: Env, fee_bps: u32) {
         let admin = Self::require_admin(&env);
         if fee_bps > MAX_FEE_BPS {
@@ -2214,6 +2264,8 @@ impl TipSplitter {
         );
     }
 
+    /// Return the protocol fee; no authorization is required.
+    /// Errors: none.
     pub fn get_fee_bps(env: Env) -> u32 {
         env.storage().instance().get(&DataKey::FeeBps).unwrap_or(0)
     }
@@ -2295,6 +2347,8 @@ impl TipSplitter {
         }
     }
 
+    /// Return the contract-wide successful tip count; no authorization is required.
+    /// Errors: none.
     pub fn get_tip_count(env: Env) -> u64 {
         env.storage()
             .instance()
@@ -2436,6 +2490,8 @@ impl TipSplitter {
         );
     }
 
+    /// Create a recurring tip; `supporter` authorizes the schedule.
+    /// Errors: pause, jar, amount, period, and authorization checks run in order.
     pub fn create_recurring(
         env: Env,
         supporter: Address,
@@ -2600,6 +2656,8 @@ impl TipSplitter {
         );
     }
 
+    /// Return a recurring schedule; no authorization is required.
+    /// Errors: `RecurringNotFound` is raised for an unknown id.
     pub fn get_recurring(env: Env, id: u128) -> Recurring {
         let rec_key = DataKey::Recurring(id);
         let entry: Recurring = env
@@ -2613,6 +2671,8 @@ impl TipSplitter {
         entry
     }
 
+    /// Collect a due recurring tip; the supporter or jar owner authorizes it.
+    /// Errors: pause, schedule, due-ledger, jar, and transfer checks run in order.
     pub fn collect_recurring(env: Env, id: u128) {
         let rec_key = DataKey::Recurring(id);
         let entry: Recurring = env
@@ -2731,20 +2791,28 @@ impl TipSplitter {
         );
     }
 
+    /// Return a jar; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown slug.
     pub fn get_jar(env: Env, jar_id: String) -> Jar {
         Self::load_jar(&env, &jar_id)
     }
 
+    /// Return a jar owner; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown slug.
     pub fn get_jar_owner(env: Env, jar_id: String) -> Address {
         let jar = Self::load_jar(&env, &jar_id);
         jar.owner
     }
 
+    /// Return a jar's recipient count; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown slug.
     pub fn get_split_count(env: Env, jar_id: String) -> u32 {
         let jar = Self::load_jar(&env, &jar_id);
         jar.splits.len()
     }
 
+    /// Preview recipient amounts for a default-token tip; no authorization is required.
+    /// Errors: missing jar, amount, minimum, maximum, and split checks run in order.
     pub fn preview_split(env: Env, jar_id: String, amount: i128) -> Vec<i128> {
         // Same precedence as `tip`: an unusable amount is refused before the
         // jar lookup and before the minimum, so preview and payout report the
@@ -2776,6 +2844,8 @@ impl TipSplitter {
         Self::compute_shares(&env, &jar.splits, net)
     }
 
+    /// Preview recipient amounts with addresses; no authorization is required.
+    /// Errors: missing jar, amount, minimum, maximum, and split checks run in order.
     pub fn preview_split_details(env: Env, jar_id: String, amount: i128) -> Vec<PreviewSplit> {
         if amount == 0 {
             panic_with_error!(&env, Error::AmountZero);
@@ -2809,6 +2879,8 @@ impl TipSplitter {
         result
     }
 
+    /// Preview a tip including the sender's token balance checks; no authorization is required.
+    /// Errors: missing jar, amount, limit, and split checks run in order.
     pub fn preview_tip(env: Env, jar_id: String, from: Address, amount: i128) -> Vec<i128> {
         // Same precedence as `settle_tip`: an unusable amount is refused before
         // the jar lookup, so a client gets the identical error from preview
@@ -2853,6 +2925,8 @@ impl TipSplitter {
         }
     }
 
+    /// Return a jar's optional maximum tip; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown slug.
     pub fn get_max_tip_amount(env: Env, jar_id: String) -> Option<i128> {
         if !env
             .storage()
@@ -2864,6 +2938,8 @@ impl TipSplitter {
         env.storage().persistent().get(&DataKey::MaxTip(jar_id))
     }
 
+    /// Return a jar's optional minimum tip; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown slug.
     pub fn get_min_tip_amount(env: Env, jar_id: String) -> Option<i128> {
         Self::load_jar(&env, &jar_id);
 
@@ -2878,6 +2954,8 @@ impl TipSplitter {
         Self::read_bump::<i128>(&env, &min_key)
     }
 
+    /// Return the smallest accepted default-token tip; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown slug.
     pub fn get_min_accepted_tip(env: Env, jar_id: String) -> i128 {
         let jar = Self::load_jar(&env, &jar_id);
         if jar.paused {
@@ -2910,6 +2988,8 @@ impl TipSplitter {
         smallest
     }
 
+    /// Return settled jar totals; no authorization is required.
+    /// Errors: `JarNotFound` is raised for an unknown slug.
     pub fn get_jar_stats(env: Env, jar_id: String) -> JarStats {
         Self::load_jar(&env, &jar_id);
 
@@ -2954,6 +3034,8 @@ impl TipSplitter {
         }
     }
 
+    /// Return one supporter's settled totals; no authorization is required.
+    /// Errors: missing jar errors are raised before the stats lookup.
     pub fn get_supporter_stats(env: Env, jar_id: String, supporter: Address) -> SupporterStats {
         Self::load_jar(&env, &jar_id);
 
@@ -2980,6 +3062,7 @@ impl TipSplitter {
         })
     }
 
+    /// Return the interface version; no authorization is required. Errors: none.
     pub fn version(_env: Env) -> u32 {
         INTERFACE_VERSION
     }
@@ -2989,10 +3072,12 @@ impl TipSplitter {
         Self::allowed_tokens(&env)
     }
 
+    /// Return whether a token is allowed; no authorization is required. Errors: none.
     pub fn is_token_allowed(env: Env, token: Address) -> bool {
         env.storage().instance().has(&DataKey::AllowedToken(token))
     }
 
+    /// Return whether a valid jar exists; no authorization is required. Errors: none.
     pub fn jar_exists(env: Env, jar_id: String) -> bool {
         if !Self::is_valid_jar_id(&jar_id) {
             return false;
@@ -3000,6 +3085,8 @@ impl TipSplitter {
         env.storage().persistent().has(&DataKey::Jar(jar_id))
     }
 
+    /// Return whether an address is a jar recipient; no authorization is required.
+    /// Errors: none for invalid or missing slugs.
     pub fn is_recipient(env: Env, jar_id: String, address: Address) -> bool {
         let jar = Self::load_jar(&env, &jar_id);
         for i in 0..jar.splits.len() {
@@ -3010,6 +3097,8 @@ impl TipSplitter {
         false
     }
 
+    /// Return the contract admin; no authorization is required.
+    /// Errors: `NotInitialized` is raised before construction.
     pub fn get_admin(env: Env) -> Address {
         env.storage()
             .instance()
@@ -3017,6 +3106,8 @@ impl TipSplitter {
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized))
     }
 
+    /// Return the default token; no authorization is required.
+    /// Errors: `NotInitialized` is raised before construction.
     pub fn get_token(env: Env) -> Address {
         env.storage()
             .instance()
@@ -3024,6 +3115,7 @@ impl TipSplitter {
             .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized))
     }
 
+    /// Return configured protocol limits; no authorization is required. Errors: none.
     pub fn get_limits(_env: Env) -> Limits {
         Limits {
             bps_denom: BPS_DENOM,
