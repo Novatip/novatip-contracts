@@ -54,7 +54,12 @@ Protocol fees escrowed when the payee cannot receive them (#226).
 #### Interface v15
 Stellar Asset Contract validation and `InvalidToken` (#363).
 
+#### Interface v17
+Delayed, cancellable two-step admin jar recovery (#371).
+
 ### Fixed
+
+- Admin jar recovery is now a delayed, cancellable two-step flow (#371): `request_jar_recovery` (admin only) stores `PendingRecovery { previous_owner, new_owner, ready_ledger }` and emits `recov_req`; `cancel_jar_recovery(jar_id, caller)` lets the current owner veto by signing, or the admin withdraw, and emits `recov_can`; `execute_jar_recovery` (admin only) reassigns the jar only after 120 960 ledgers, fails with `RemovalNotRequested` if the owner changed in between, and with the appended error `RecoveryNotReady` (50) if called early, then emits `jar_recov`. `get_pending_jar_recovery` reads the pending request. `admin_recover_jar` is removed, and `version()` is now `17`.
 
 - `allow_token` for an already-allowed token, and `disallow_token` for a token that is not allowed, are now silent no-ops instead of publishing `tk_allow` / `tk_dis` again (#385).
 - `transfer_jar_ownership` and `admin_recover_jar` now drop any pending recipient removal and publish `rm_cancel` when one existed, so the new owner never inherits a removal announced by the previous owner (#372).

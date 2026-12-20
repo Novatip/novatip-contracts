@@ -3,8 +3,14 @@
 use super::*;
 use soroban_sdk::vec;
 
+/// Advance the ledger so a recovery requested now is ready to execute.
+fn advance_recovery_delay(env: &Env) {
+    env.ledger()
+        .with_mut(|l| l.sequence_number += RECOVERY_DELAY_LEDGERS);
+}
+
 #[test]
-fn admin_recover_jar_reassigns_owner_and_emits_a_distinct_event() {
+fn request_jar_recovery_stores_pending_and_emits_versioned_event() {
     let s = setup();
     let env = &s.env;
     let client = TipSplitterClient::new(env, &s.contract);
@@ -15,29 +21,19 @@ fn admin_recover_jar_reassigns_owner_and_emits_a_distinct_event() {
     let splits = vec![
         env,
         Split {
-            to: recipient.clone(),
+            to: recipient,
             bps: 10_000,
         },
     ];
     client.create_jar(&owner, &jar_id, &splits);
+    let start = env.ledger().sequence();
 
-    env.mock_auths(&[MockAuth {
-        address: &s.admin,
-        invoke: &MockAuthInvoke {
-            contract: &s.contract,
-            fn_name: "admin_recover_jar",
-            args: (jar_id.clone(), new_owner.clone()).into_val(env),
-            sub_invokes: &[],
-        },
-    }]);
-    client.admin_recover_jar(&jar_id, &new_owner);
+    client.request_jar_recovery(&jar_id, &new_owner);
 
-    // The test env exposes only the last invocation's events, so read them
-    // before the `get_jar` call below.
     let expected_topics = vec![
         env,
-        symbol_short!("jar_recov").into_val(env),
-        jar_id.into_val(env),
+        symbol_short!("recov_req").into_val(env),
+        jar_id.clone().into_val(env),
     ];
     let events: std::vec::Vec<_> = env
         .events()
@@ -47,98 +43,27 @@ fn admin_recover_jar_reassigns_owner_and_emits_a_distinct_event() {
         .collect();
     assert_eq!(events.len(), 1);
     let (_, _, data) = events.first().unwrap();
-    let event: JarAdminRecoveredEvent =
-        TryFromVal::try_from_val(env, data).expect("admin recovery event data shape");
+    let event: RecoveryRequestedEvent =
+        TryFromVal::try_from_val(env, data).expect("recovery request event data shape");
+    assert_eq!(event.version, 1);
     assert_eq!(event.admin, s.admin);
     assert_eq!(event.previous_owner, owner);
     assert_eq!(event.new_owner, new_owner);
+    assert_eq!(event.ready_ledger, start + RECOVERY_DELAY_LEDGERS);
 
+    let pending = client
+        .get_pending_jar_recovery(&jar_id)
+        .expect("recovery must be pending");
+    assert_eq!(pending.previous_owner, owner);
+    assert_eq!(pending.new_owner, new_owner);
+    assert_eq!(pending.ready_ledger, start + RECOVERY_DELAY_LEDGERS);
     let jar = client.get_jar(&jar_id);
-    assert_eq!(jar.owner, new_owner);
+    assert_eq!(jar.owner, owner);
     assert_eq!(jar.splits, splits);
 }
 
 #[test]
-fn admin_recover_jar_refreshes_per_jar_entry_ttls() {
-    use soroban_sdk::testutils::{storage::Persistent as _, Ledger as _};
-
-    let s = setup();
-    let env = &s.env;
-    let client = TipSplitterClient::new(env, &s.contract);
-
-    let owner = Address::generate(env);
-    let alice = Address::generate(env);
-    let bob = Address::generate(env);
-    let new_owner = Address::generate(env);
-    let jar_id = String::from_str(env, "@recover-ttl");
-    client.create_jar(
-        &owner,
-        &jar_id,
-        &vec![
-            env,
-            Split { to: alice.clone(), bps: 7000 },
-            Split { to: bob.clone(), bps: 3000 },
-        ],
-    );
-    client.set_min_tip_amount(&jar_id, &Some(10));
-    client.set_max_tip_amount(&jar_id, &Some(1_000));
-    client.set_jar_tokens_default_only(&jar_id, &true);
-    // create stats entry
-    let token_client = soroban_sdk::token::Client::new(env, &s.token);
-    let token_admin = soroban_sdk::token::StellarAssetClient::new(env, &s.token);
-    let tipper = Address::generate(env);
-    token_admin.mint(&tipper, &100);
-    client.tip(&tipper, &jar_id, &100, &String::from_str(env, "hi"));
-
-    let max = env.storage().max_ttl();
-    env.as_contract(&s.contract, || {
-        env.storage().instance().extend_ttl(max, max);
-    });
-    let start = env.ledger().sequence();
-    let below = JAR_TTL_LEDGERS - JAR_TTL_THRESHOLD + 1;
-    env.ledger().set_sequence_number(start + below);
-
-    // Sanity: entries are near expiry before recovery.
-    let before = env.as_contract(&s.contract, || {
-        (
-            env.storage().persistent().get_ttl(&DataKey::Jar(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::MinTip(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::MaxTip(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::DefaultTokenOnly(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::Stats(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::JarUid(jar_id.clone())),
-        )
-    });
-    assert!(before.0 < JAR_TTL_LEDGERS);
-    assert!(before.1 < JAR_TTL_LEDGERS);
-    assert!(before.2 < JAR_TTL_LEDGERS);
-    assert!(before.3 < JAR_TTL_LEDGERS);
-    assert!(before.4 < JAR_TTL_LEDGERS);
-    assert!(before.5 < JAR_TTL_LEDGERS);
-
-    client.admin_recover_jar(&jar_id, &new_owner);
-
-    let after = env.as_contract(&s.contract, || {
-        (
-            env.storage().persistent().get_ttl(&DataKey::Jar(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::MinTip(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::MaxTip(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::DefaultTokenOnly(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::Stats(jar_id.clone())),
-            env.storage().persistent().get_ttl(&DataKey::JarUid(jar_id.clone())),
-        )
-    });
-    assert_eq!(after.0, JAR_TTL_LEDGERS);
-    assert_eq!(after.1, JAR_TTL_LEDGERS);
-    assert_eq!(after.2, JAR_TTL_LEDGERS);
-    assert_eq!(after.3, JAR_TTL_LEDGERS);
-    assert_eq!(after.4, JAR_TTL_LEDGERS);
-    assert_eq!(after.5, JAR_TTL_LEDGERS);
-}
-
-
-#[test]
-fn admin_recover_jar_rejects_non_admin_without_changing_owner() {
+fn request_jar_recovery_rejects_non_admin_without_changing_owner() {
     let s = setup();
     let env = &s.env;
     let client = TipSplitterClient::new(env, &s.contract);
@@ -162,17 +87,450 @@ fn admin_recover_jar_rejects_non_admin_without_changing_owner() {
         address: &attacker,
         invoke: &MockAuthInvoke {
             contract: &s.contract,
-            fn_name: "admin_recover_jar",
+            fn_name: "request_jar_recovery",
             args: (jar_id.clone(), attacker.clone()).into_val(env),
             sub_invokes: &[],
         },
     }]);
-    let result = client.try_admin_recover_jar(&jar_id, &attacker);
+    let result = client.try_request_jar_recovery(&jar_id, &attacker);
+    assert!(result.is_err());
+    assert_eq!(client.get_jar(&jar_id).owner, owner);
+    assert!(client.get_pending_jar_recovery(&jar_id).is_none());
+}
+
+#[test]
+fn request_jar_recovery_replaces_pending_request_and_restarts_delay() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let first = Address::generate(env);
+    let second = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-replace");
+    solo_jar(
+        env,
+        &client,
+        "@recover-replace",
+        &owner,
+        &Address::generate(env),
+    );
+
+    client.request_jar_recovery(&jar_id, &first);
+    env.ledger().with_mut(|l| l.sequence_number += 1_000);
+    client.request_jar_recovery(&jar_id, &second);
+
+    let pending = client
+        .get_pending_jar_recovery(&jar_id)
+        .expect("second request must be pending");
+    assert_eq!(pending.new_owner, second);
+    assert_eq!(
+        pending.ready_ledger,
+        env.ledger().sequence() + RECOVERY_DELAY_LEDGERS
+    );
+}
+
+#[test]
+fn cancel_jar_recovery_by_owner_clears_pending_and_emits_versioned_event() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-cancel");
+    solo_jar(
+        env,
+        &client,
+        "@recover-cancel",
+        &owner,
+        &Address::generate(env),
+    );
+    client.request_jar_recovery(&jar_id, &new_owner);
+
+    env.mock_auths(&[MockAuth {
+        address: &owner,
+        invoke: &MockAuthInvoke {
+            contract: &s.contract,
+            fn_name: "cancel_jar_recovery",
+            args: (jar_id.clone(), owner.clone()).into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+    client.cancel_jar_recovery(&jar_id, &owner);
+
+    let expected_topics = vec![
+        env,
+        symbol_short!("recov_can").into_val(env),
+        jar_id.clone().into_val(env),
+    ];
+    let events: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|event| event.0 == s.contract && event.1 == expected_topics)
+        .collect();
+    assert_eq!(events.len(), 1);
+    let (_, _, data) = events.first().unwrap();
+    let event: RecoveryCancelledEvent =
+        TryFromVal::try_from_val(env, data).expect("recovery cancel event data shape");
+    assert_eq!(event.version, 1);
+    assert_eq!(event.previous_owner, owner);
+    assert_eq!(event.new_owner, new_owner);
+    assert_eq!(event.caller, owner);
+
+    assert!(client.get_pending_jar_recovery(&jar_id).is_none());
+    assert_eq!(client.get_jar(&jar_id).owner, owner);
+    // Restore broad auth mocking so the admin's execute call fails on state,
+    // not on authorization.
+    env.mock_all_auths();
+    advance_recovery_delay(env);
+    assert_eq!(
+        client.try_execute_jar_recovery(&jar_id),
+        Err(Ok(Error::RemovalNotRequested.into()))
+    );
+}
+
+#[test]
+fn cancel_jar_recovery_by_admin_clears_pending() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-admin-cancel");
+    solo_jar(
+        env,
+        &client,
+        "@recover-admin-cancel",
+        &owner,
+        &Address::generate(env),
+    );
+    client.request_jar_recovery(&jar_id, &new_owner);
+
+    client.cancel_jar_recovery(&jar_id, &s.admin);
+
+    let expected_topics = vec![
+        env,
+        symbol_short!("recov_can").into_val(env),
+        jar_id.clone().into_val(env),
+    ];
+    let events: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|event| event.0 == s.contract && event.1 == expected_topics)
+        .collect();
+    assert_eq!(events.len(), 1);
+    let (_, _, data) = events.first().unwrap();
+    let event: RecoveryCancelledEvent =
+        TryFromVal::try_from_val(env, data).expect("recovery cancel event data shape");
+    assert_eq!(event.version, 1);
+    assert_eq!(event.caller, s.admin);
+    assert!(client.get_pending_jar_recovery(&jar_id).is_none());
+    assert_eq!(client.get_jar(&jar_id).owner, owner);
+}
+
+#[test]
+fn cancel_jar_recovery_rejects_missing_request_and_outsider() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let outsider = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-cancel-auth");
+    solo_jar(
+        env,
+        &client,
+        "@recover-cancel-auth",
+        &owner,
+        &Address::generate(env),
+    );
+
+    assert_eq!(
+        client.try_cancel_jar_recovery(&jar_id, &owner),
+        Err(Ok(Error::RemovalNotRequested.into()))
+    );
+
+    client.request_jar_recovery(&jar_id, &new_owner);
+    assert_eq!(
+        client.try_cancel_jar_recovery(&jar_id, &outsider),
+        Err(Ok(Error::NotAuthorized.into()))
+    );
+    assert!(client.get_pending_jar_recovery(&jar_id).is_some());
+}
+
+#[test]
+fn execute_jar_recovery_early_fails_with_typed_error() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let recipient = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-early");
+    let splits = vec![
+        env,
+        Split {
+            to: recipient,
+            bps: 10_000,
+        },
+    ];
+    client.create_jar(&owner, &jar_id, &splits);
+    client.request_jar_recovery(&jar_id, &new_owner);
+
+    assert_eq!(
+        client.try_execute_jar_recovery(&jar_id),
+        Err(Ok(Error::RecoveryNotReady.into()))
+    );
+    assert_eq!(client.get_jar(&jar_id).owner, owner);
+    assert!(client.get_pending_jar_recovery(&jar_id).is_some());
+}
+
+#[test]
+fn execute_jar_recovery_after_delay_reassigns_owner_and_emits_versioned_event() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let recipient = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-exec");
+    let splits = vec![
+        env,
+        Split {
+            to: recipient,
+            bps: 10_000,
+        },
+    ];
+    client.create_jar(&owner, &jar_id, &splits);
+    client.lock_splits(&jar_id);
+    client.set_jar_paused(&jar_id, &true);
+    client.request_jar_recovery(&jar_id, &new_owner);
+
+    advance_recovery_delay(env);
+    client.execute_jar_recovery(&jar_id);
+
+    // The test env exposes only the last invocation's events, so read them
+    // before the `get_jar` call below.
+    let expected_topics = vec![
+        env,
+        symbol_short!("jar_recov").into_val(env),
+        jar_id.clone().into_val(env),
+    ];
+    let events: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|event| event.0 == s.contract && event.1 == expected_topics)
+        .collect();
+    assert_eq!(events.len(), 1);
+    let (_, _, data) = events.first().unwrap();
+    let event: JarAdminRecoveredEvent =
+        TryFromVal::try_from_val(env, data).expect("admin recovery event data shape");
+    assert_eq!(event.version, 1);
+    assert_eq!(event.admin, s.admin);
+    assert_eq!(event.previous_owner, owner);
+    assert_eq!(event.new_owner, new_owner);
+
+    let jar = client.get_jar(&jar_id);
+    assert_eq!(jar.owner, new_owner);
+    assert_eq!(jar.splits, splits);
+    assert!(jar.locked);
+    assert!(jar.paused);
+    assert!(client.get_pending_jar_recovery(&jar_id).is_none());
+}
+
+#[test]
+fn execute_jar_recovery_rejects_non_admin_without_changing_owner() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let attacker = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-nonadmin");
+    solo_jar(
+        env,
+        &client,
+        "@recover-nonadmin",
+        &owner,
+        &Address::generate(env),
+    );
+    client.request_jar_recovery(&jar_id, &new_owner);
+    advance_recovery_delay(env);
+
+    env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &s.contract,
+            fn_name: "execute_jar_recovery",
+            args: (jar_id.clone(),).into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+    let result = client.try_execute_jar_recovery(&jar_id);
     assert!(result.is_err());
     assert_eq!(client.get_jar(&jar_id).owner, owner);
 }
 
-/// `adm_xfer`, `jar_rnm` and `jar_del` publish named, versioned structs, and
+#[test]
+fn execute_jar_recovery_fails_if_owner_changed_in_between() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let current_owner = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-changed");
+    solo_jar(
+        env,
+        &client,
+        "@recover-changed",
+        &owner,
+        &Address::generate(env),
+    );
+    client.request_jar_recovery(&jar_id, &new_owner);
+    client.transfer_jar_ownership(&jar_id, &current_owner);
+    advance_recovery_delay(env);
+
+    assert_eq!(
+        client.try_execute_jar_recovery(&jar_id),
+        Err(Ok(Error::RemovalNotRequested.into()))
+    );
+    assert_eq!(client.get_jar(&jar_id).owner, current_owner);
+    assert!(client.get_pending_jar_recovery(&jar_id).is_some());
+}
+
+#[test]
+fn execute_jar_recovery_without_request_fails_with_typed_error() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-none");
+    solo_jar(
+        env,
+        &client,
+        "@recover-none",
+        &owner,
+        &Address::generate(env),
+    );
+
+    assert_eq!(
+        client.try_execute_jar_recovery(&jar_id),
+        Err(Ok(Error::RemovalNotRequested.into()))
+    );
+}
+
+#[test]
+fn execute_jar_recovery_refreshes_per_jar_entry_ttls() {
+    use soroban_sdk::testutils::{storage::Persistent as _, Ledger as _};
+
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let bob = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-ttl");
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![
+            env,
+            Split {
+                to: alice.clone(),
+                bps: 7000,
+            },
+            Split {
+                to: bob.clone(),
+                bps: 3000,
+            },
+        ],
+    );
+    client.set_min_tip_amount(&jar_id, &Some(10));
+    client.set_max_tip_amount(&jar_id, &Some(1_000));
+    client.set_jar_tokens_default_only(&jar_id, &true);
+    // create stats entry
+    let token_client = soroban_sdk::token::Client::new(env, &s.token);
+    let token_admin = soroban_sdk::token::StellarAssetClient::new(env, &s.token);
+    let tipper = Address::generate(env);
+    token_admin.mint(&tipper, &100);
+    client.tip(&tipper, &jar_id, &100, &String::from_str(env, "hi"));
+    client.request_jar_recovery(&jar_id, &new_owner);
+
+    let max = env.storage().max_ttl();
+    env.as_contract(&s.contract, || {
+        env.storage().instance().extend_ttl(max, max);
+    });
+    let start = env.ledger().sequence();
+    let below = JAR_TTL_LEDGERS - JAR_TTL_THRESHOLD + 1;
+    env.ledger().set_sequence_number(start + below);
+
+    // Sanity: entries are near expiry before recovery.
+    let before = env.as_contract(&s.contract, || {
+        (
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::Jar(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::MinTip(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::MaxTip(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::DefaultTokenOnly(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::Stats(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::JarUid(jar_id.clone())),
+        )
+    });
+    assert!(before.0 < JAR_TTL_LEDGERS);
+    assert!(before.1 < JAR_TTL_LEDGERS);
+    assert!(before.2 < JAR_TTL_LEDGERS);
+    assert!(before.3 < JAR_TTL_LEDGERS);
+    assert!(before.4 < JAR_TTL_LEDGERS);
+    assert!(before.5 < JAR_TTL_LEDGERS);
+
+    client.execute_jar_recovery(&jar_id);
+
+    let after = env.as_contract(&s.contract, || {
+        (
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::Jar(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::MinTip(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::MaxTip(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::DefaultTokenOnly(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::Stats(jar_id.clone())),
+            env.storage()
+                .persistent()
+                .get_ttl(&DataKey::JarUid(jar_id.clone())),
+        )
+    });
+    assert_eq!(after.0, JAR_TTL_LEDGERS);
+    assert_eq!(after.1, JAR_TTL_LEDGERS);
+    assert_eq!(after.2, JAR_TTL_LEDGERS);
+    assert_eq!(after.3, JAR_TTL_LEDGERS);
+    assert_eq!(after.4, JAR_TTL_LEDGERS);
+    assert_eq!(after.5, JAR_TTL_LEDGERS);
+}
+
 /// both jar-id events carry the relevant jar id as a topic.
 #[test]
 fn admin_transfer_and_jar_rename_delete_events_are_versioned() {
@@ -262,7 +620,7 @@ fn version_matches_the_interface_constant() {
     assert_eq!(client.version(), INTERFACE_VERSION);
     assert_eq!(
         client.version(),
-        15,
+        17,
         "the published version is part of the public interface; bump \
          INTERFACE_VERSION when the shape changes, do not edit this test \
          to match a silent change"
@@ -727,6 +1085,8 @@ fn error_codes_are_pinned_to_the_public_interface() {
         (Error::RemovalNotRequested, 46),
         (Error::RemovalNotReady, 47),
         (Error::JarChanged, 48),
+        (Error::InvalidToken, 49),
+        (Error::RecoveryNotReady, 50),
     ];
 
     for (variant, expected) in codes {
@@ -1640,8 +2000,9 @@ fn non_admin_cannot_pause_or_resume() {
     assert!(!client.is_paused());
 }
 
-/// Each `new_owner` that `admin_recover_jar` refuses fails with
-/// `InvalidRecipient`, publishes no `jar_recov` event and keeps the owner.
+/// Each `new_owner` that `request_jar_recovery` refuses fails with
+/// `InvalidRecipient`, publishes no `recov_req` event, leaves no request
+/// pending and keeps the owner.
 fn assert_recovery_rejected(pick: impl Fn(&Setup, &Address) -> Address) {
     let s = setup();
     let env = &s.env;
@@ -1650,24 +2011,25 @@ fn assert_recovery_rejected(pick: impl Fn(&Setup, &Address) -> Address) {
     let jar_id = String::from_str(env, "@recover");
     solo_jar(env, &client, "@recover", &owner, &Address::generate(env));
 
-    let result = client.try_admin_recover_jar(&jar_id, &pick(&s, &owner));
+    let result = client.try_request_jar_recovery(&jar_id, &pick(&s, &owner));
     // Read the events first: the test env only keeps the last invocation's.
-    assert!(events_for(env, &s.contract, symbol_short!("jar_recov")).is_empty());
+    assert!(events_for(env, &s.contract, symbol_short!("recov_req")).is_empty());
     assert_eq!(result, Err(Ok(Error::InvalidRecipient.into())));
+    assert!(client.get_pending_jar_recovery(&jar_id).is_none());
     assert_eq!(client.get_jar(&jar_id).owner, owner);
 }
 
 #[test]
-fn admin_recover_jar_rejects_the_contract_as_owner() {
+fn request_jar_recovery_rejects_the_contract_as_owner() {
     assert_recovery_rejected(|s, _| s.contract.clone());
 }
 
 #[test]
-fn admin_recover_jar_rejects_the_default_token_as_owner() {
+fn request_jar_recovery_rejects_the_default_token_as_owner() {
     assert_recovery_rejected(|s, _| s.token.clone());
 }
 
 #[test]
-fn admin_recover_jar_rejects_the_current_owner() {
+fn request_jar_recovery_rejects_the_current_owner() {
     assert_recovery_rejected(|_, owner| owner.clone());
 }

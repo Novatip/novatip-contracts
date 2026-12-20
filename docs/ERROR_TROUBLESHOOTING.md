@@ -54,3 +54,4 @@ common operator action for every code currently exposed by `tip_splitter`.
 | 47 | RemovalNotReady | Removal delay has not elapsed | Wait until `ready_ledger` |
 | 48 | JarChanged | Slug now points to another jar | Recreate the schedule for the current jar |
 | 49 | InvalidToken | Address is not a valid SAC | Supply a Stellar Asset Contract address |
+| 50 | RecoveryNotReady | Jar recovery delay has not elapsed | Wait until the pending recovery's `ready_ledger`, or cancel it with `cancel_jar_recovery` |
