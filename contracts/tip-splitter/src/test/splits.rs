@@ -1513,3 +1513,67 @@ fn delete_jar_on_an_unlocked_jar_needs_only_the_owner() {
     client.delete_jar(&jar_id);
     assert!(!client.jar_exists(&jar_id));
 }
+
+/// Request the removal of the second recipient, cancel it as `by_owner` picks,
+/// and check the signer, the `rm_cancel` event and the consumed request.
+fn assert_removal_cancel(by_owner: bool) {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let (jar_id, owner, _, bob, _) = locked_three(&s, "@cancel");
+    let caller = if by_owner { owner } else { bob.clone() };
+    client.request_recipient_removal(&jar_id, &bob);
+
+    client.cancel_recipient_removal(&jar_id, &caller);
+    // Read auths and events first: the env only keeps the last invocation's.
+    let auths = env.auths();
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, caller);
+    let events = events_for(env, &s.contract, symbol_short!("rm_cancel"));
+    assert_eq!(events.len(), 1);
+    let data: RemovalCancelledEvent = TryFromVal::try_from_val(env, &events[0].1).unwrap();
+    assert_eq!(data.recipient, bob);
+    assert_eq!(data.caller, caller);
+
+    assert!(client.get_pending_recipient_removal(&jar_id).is_none());
+    assert_eq!(
+        client.try_cancel_recipient_removal(&jar_id, &caller),
+        Err(Ok(Error::RemovalNotRequested.into()))
+    );
+}
+
+#[test]
+fn removal_cancel_by_the_named_recipient_is_signed_and_consumed() {
+    assert_removal_cancel(false);
+}
+
+#[test]
+fn removal_cancel_by_the_owner_is_signed_and_consumed() {
+    assert_removal_cancel(true);
+}
+
+#[test]
+fn removal_cancel_by_a_stranger_keeps_the_request() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let (jar_id, _, _, bob, _) = locked_three(&s, "@stranger");
+    client.request_recipient_removal(&jar_id, &bob);
+
+    let result = client.try_cancel_recipient_removal(&jar_id, &Address::generate(env));
+    assert!(events_for(env, &s.contract, symbol_short!("rm_cancel")).is_empty());
+    assert_eq!(result, Err(Ok(Error::NotAuthorized.into())));
+    assert!(client.get_pending_recipient_removal(&jar_id).is_some());
+}
+
+#[test]
+fn removal_cancel_with_nothing_pending_fails() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let (jar_id, owner, _, _, _) = locked_three(&s, "@nothing");
+
+    let result = client.try_cancel_recipient_removal(&jar_id, &owner);
+    assert!(events_for(env, &s.contract, symbol_short!("rm_cancel")).is_empty());
+    assert_eq!(result, Err(Ok(Error::RemovalNotRequested.into())));
+}
