@@ -1098,6 +1098,34 @@ fn migrate_runs_once_per_schema_version() {
     assert_eq!(again, 0);
 }
 
+#[test]
+fn migrate_requires_the_admin() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let outsider = Address::generate(env);
+    let migrated = || env.storage().instance().has(&DataKey::SchemaVersion);
+
+    env.mock_auths(&[MockAuth {
+        address: &outsider,
+        invoke: &MockAuthInvoke {
+            contract: &s.contract,
+            fn_name: "migrate",
+            args: ().into_val(env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(client.try_migrate().is_err());
+    assert!(!env.as_contract(&s.contract, migrated));
+
+    env.mock_all_auths();
+    client.migrate();
+    let auths = env.auths();
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, s.admin);
+    assert!(env.as_contract(&s.contract, migrated));
+}
+
 // ---------------------------------------------------------------------------
 // #259 — registrar co-signature argument binding and clear/set events
 // ---------------------------------------------------------------------------
