@@ -1511,3 +1511,35 @@ fn non_admin_cannot_pause_or_resume() {
     assert!(client.try_resume().is_err());
     assert!(!client.is_paused());
 }
+
+/// Each `new_owner` that `admin_recover_jar` refuses fails with
+/// `InvalidRecipient`, publishes no `jar_recov` event and keeps the owner.
+fn assert_recovery_rejected(pick: impl Fn(&Setup, &Address) -> Address) {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover");
+    solo_jar(env, &client, "@recover", &owner, &Address::generate(env));
+
+    let result = client.try_admin_recover_jar(&jar_id, &pick(&s, &owner));
+    // Read the events first: the test env only keeps the last invocation's.
+    assert!(events_for(env, &s.contract, symbol_short!("jar_recov")).is_empty());
+    assert_eq!(result, Err(Ok(Error::InvalidRecipient.into())));
+    assert_eq!(client.get_jar(&jar_id).owner, owner);
+}
+
+#[test]
+fn admin_recover_jar_rejects_the_contract_as_owner() {
+    assert_recovery_rejected(|s, _| s.contract.clone());
+}
+
+#[test]
+fn admin_recover_jar_rejects_the_default_token_as_owner() {
+    assert_recovery_rejected(|s, _| s.token.clone());
+}
+
+#[test]
+fn admin_recover_jar_rejects_the_current_owner() {
+    assert_recovery_rejected(|_, owner| owner.clone());
+}
