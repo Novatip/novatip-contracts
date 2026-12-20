@@ -166,7 +166,7 @@ impl Lifetime {
 ///
 /// This is a per-contract number for client feature detection. It complements
 /// the per-event schema version proposed in #83 rather than replacing it.
-const INTERFACE_VERSION: u32 = 15;
+const INTERFACE_VERSION: u32 = 16;
 
 /// Storage schema this build expects. Bump it together with a new step in
 /// `migrate` whenever stored state needs transforming after an upgrade (#325).
@@ -558,6 +558,7 @@ pub struct HeldWithdrawnToEvent {
     pub version: u32,
     pub amount: i128,
     pub to: Address,
+    pub token: Address,
 }
 
 #[contracttype]
@@ -1349,6 +1350,7 @@ impl TipSplitter {
                 paused: jar.paused,
             },
         );
+        Self::extend_jar_entries_ttl(&env, &jar_id);
         env.events().publish(
             (symbol_short!("jar_recov"), jar_id),
             JarAdminRecoveredEvent {
@@ -1515,96 +1517,29 @@ impl TipSplitter {
         let jar = Self::load_jar(&env, &jar_id);
         jar.owner.require_auth();
 
-        // Check if new id is already in use
         let new_key = DataKey::Jar(new_jar_id.clone());
         if env.storage().persistent().has(&new_key) {
             panic_with_error!(&env, Error::JarIdInUse);
         }
 
-        // A rename claims a slug exactly like `create_jar` does, so it passes
-        // the same anti-squatting gate: the registrar co-signs the
-        // `(new_jar_id, owner)` pair while one is set (#224).
         if let Some(registrar) = Self::get_registrar(env.clone()) {
             registrar.require_auth_for_args((new_jar_id.clone(), jar.owner.clone()).into_val(&env));
         }
 
-        // Copy jar to new id
-        Self::store_jar(&env, &new_jar_id, &jar);
+        let pending_key = DataKey::PendingRemoval(jar_id.clone());
+        let pending = env
+            .storage()
+            .persistent()
+            .get::<_, PendingRemoval>(&pending_key);
 
-        // Delete old id
+        Self::store_jar(&env, &new_jar_id, &jar);
         env.storage()
             .persistent()
             .remove(&DataKey::Jar(jar_id.clone()));
-        env.storage()
-            .persistent()
-            .remove(&DataKey::PendingRemoval(jar_id.clone()));
 
-        // The jar keeps its uid, so its supporter totals follow it to the new
-        // slug and the old slug starts clean when someone registers it (#225).
-        // The jar keeps its uid under the new slug, so a schedule created for the
-        // old slug can no longer be mistaken for one that follows the jar (#222).
-        let old_uid_key = DataKey::JarUid(jar_id.clone());
-        if let Some(uid) = env.storage().persistent().get::<_, u128>(&old_uid_key) {
-            let new_uid_key = DataKey::JarUid(new_jar_id.clone());
-            env.storage().persistent().set(&new_uid_key, &uid);
-            env.storage()
-                .persistent()
-                .extend_ttl(&new_uid_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
-            env.storage().persistent().remove(&old_uid_key);
-        }
-
-        // Move stats too
-        let old_stats_key = DataKey::Stats(jar_id.clone());
-        let new_stats_key = DataKey::Stats(new_jar_id.clone());
-        if let Some(stats) = env
-            .storage()
-            .persistent()
-            .get::<_, JarStats>(&old_stats_key)
-        {
-            env.storage().persistent().set(&new_stats_key, &stats);
-            env.storage().persistent().extend_ttl(
-                &new_stats_key,
-                Lifetime::Jar.threshold(),
-                Lifetime::Jar.extend_to(),
-            );
-            env.storage().persistent().remove(&old_stats_key);
-        }
-
-        // Move min tip if present
-        let old_min_key = DataKey::MinTip(jar_id.clone());
-        let new_min_key = DataKey::MinTip(new_jar_id.clone());
-        if let Some(min_amount) = env.storage().persistent().get::<_, i128>(&old_min_key) {
-            env.storage().persistent().set(&new_min_key, &min_amount);
-            env.storage()
-                .persistent()
-                .extend_ttl(&new_min_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
-            env.storage().persistent().remove(&old_min_key);
-        }
-        let old_max_key = DataKey::MaxTip(jar_id.clone());
-        if let Some(max_amount) = env.storage().persistent().get::<_, i128>(&old_max_key) {
-            let new_max_key = DataKey::MaxTip(new_jar_id.clone());
-            env.storage().persistent().set(&new_max_key, &max_amount);
-            env.storage()
-                .persistent()
-                .extend_ttl(&new_max_key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
-            env.storage().persistent().remove(&old_max_key);
-        }
-        // Move the default-token-only flag (#313) so it survives a rename.
-        let old_flag_key = DataKey::DefaultTokenOnly(jar_id.clone());
-        if let Some(flag) = env.storage().persistent().get::<_, bool>(&old_flag_key) {
-            let new_flag_key = DataKey::DefaultTokenOnly(new_jar_id.clone());
-            env.storage().persistent().set(&new_flag_key, &flag);
-            env.storage().persistent().extend_ttl(
-                &new_flag_key,
-                Lifetime::Jar.threshold(),
-                Lifetime::Jar.extend_to(),
-            );
-            env.storage().persistent().remove(&old_flag_key);
-        // One list of per-jar keys: PendingRemoval is cleared (a removal is
-        // void when splits change); every other entry is moved to the new slug.
         for key in Self::per_jar_keys(&env, &jar_id).iter() {
             let new_key = match key {
-                DataKey::Jar(_) => DataKey::Jar(new_jar_id.clone()),
+                DataKey::Jar(_) => continue,
                 DataKey::Stats(_) => DataKey::Stats(new_jar_id.clone()),
                 DataKey::MinTip(_) => DataKey::MinTip(new_jar_id.clone()),
                 DataKey::MaxTip(_) => DataKey::MaxTip(new_jar_id.clone()),
@@ -1617,7 +1552,6 @@ impl TipSplitter {
                 _ => continue,
             };
             match key {
-                DataKey::Jar(_) => env.storage().persistent().remove(&key),
                 DataKey::JarUid(_) => Self::move_key::<u128>(&env, &key, &new_key),
                 DataKey::Stats(_) => Self::move_key::<JarStats>(&env, &key, &new_key),
                 DataKey::MinTip(_) | DataKey::MaxTip(_) => {
@@ -1626,6 +1560,17 @@ impl TipSplitter {
                 DataKey::DefaultTokenOnly(_) => Self::move_key::<bool>(&env, &key, &new_key),
                 _ => {}
             }
+        }
+
+        if let Some(pending) = pending {
+            env.events().publish(
+                (symbol_short!("rm_cancel"), jar_id.clone()),
+                RemovalCancelledEvent {
+                    version: 1,
+                    recipient: pending.recipient,
+                    caller: jar.owner.clone(),
+                },
+            );
         }
 
         env.events().publish(
@@ -2481,27 +2426,27 @@ impl TipSplitter {
 
     /// Like `withdraw_held`, but pays `to` (#311), for a recipient account
     /// that can no longer receive the token. Authorized by `recipient`. Pays
-    /// only the balance held in the default token.
-    pub fn withdraw_held_to(env: Env, recipient: Address, to: Address) {
+    /// the balance held in `token`; disallowing a token never blocks withdrawals.
+    pub fn withdraw_held_to(env: Env, recipient: Address, token: Address, to: Address) {
         recipient.require_auth();
         let contract_addr = env.current_contract_address();
-        let token_addr: Address = Self::get_token(env.clone());
         Self::require_valid_payee(&env, &to);
-        let held_key = DataKey::Held(recipient.clone(), token_addr.clone());
+        let held_key = DataKey::Held(recipient.clone(), token.clone());
         let held: i128 = env.storage().persistent().get(&held_key).unwrap_or(0);
         if held <= 0 {
             panic_with_error!(&env, Error::NothingHeld);
         }
 
         env.storage().persistent().remove(&held_key);
-        token::Client::new(&env, &token_addr).transfer(&contract_addr, &to, &held);
+        token::Client::new(&env, &token).transfer(&contract_addr, &to, &held);
 
         env.events().publish(
             (symbol_short!("wd_to"), recipient),
             HeldWithdrawnToEvent {
-                version: 1,
+                version: 2,
                 amount: held,
                 to,
+                token,
             },
         );
     }
@@ -3261,11 +3206,13 @@ impl TipSplitter {
 
     /// Reject the contract itself or any allowed token as a payee.
     fn require_valid_payee(env: &Env, addr: &Address) {
-        if *addr == env.current_contract_address()
-            || env.storage().instance().has(&DataKey::AllowedToken(addr.clone()))
-        {
+        if Self::is_forbidden_recipient(env, addr) {
             panic_with_error!(env, Error::InvalidRecipient);
         }
+    }
+
+    fn is_forbidden_recipient(env: &Env, addr: &Address) -> bool {
+        *addr == env.current_contract_address() || Self::is_token_allowed(env.clone(), addr.clone())
     }
 
     /// Remove `who` from `splits`, giving their bps to the last remaining entry.
@@ -3319,6 +3266,16 @@ impl TipSplitter {
                 DataKey::JarUid(jar_id.clone()),
             ],
         )
+    }
+
+    fn extend_jar_entries_ttl(env: &Env, jar_id: &String) {
+        for key in Self::per_jar_keys(env, jar_id).iter() {
+            if env.storage().persistent().has(&key) {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+            }
+        }
     }
 
     /// Load a jar or fail with `JarNotFound`, extending the jar and its minimum

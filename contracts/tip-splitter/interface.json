@@ -717,6 +717,10 @@
           "type_": "address"
         },
         {
+          "name": "token",
+          "type_": "address"
+        },
+        {
           "name": "version",
           "type_": "u32"
         }
@@ -1832,6 +1836,10 @@
       "inputs": [
         {
           "name": "recipient",
+          "type_": "address"
+        },
+        {
+          "name": "token",
           "type_": "address"
         },
         {

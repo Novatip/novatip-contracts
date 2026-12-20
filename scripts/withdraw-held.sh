@@ -67,10 +67,6 @@ if [ -z "${TOKEN}" ]; then
 fi
 TOKEN="${TOKEN:-${DEFAULT_TOKEN}}"
 
-if [ -n "${TO:-}" ] && [ "${TOKEN}" != "${DEFAULT_TOKEN}" ]; then
-  echo "error: TO uses withdraw_held_to and only supports the contract's default token" >&2
-  exit 1
-fi
 
 # The CLI may quote the i128 or print separators; compare canonical digits so a
 # formatted "0" still counts as nothing held.
@@ -95,8 +91,8 @@ if [ "${HELD}" = "0" ]; then
 fi
 
 if [ -n "${TO:-}" ]; then
-  echo "==> Withdrawing ${HELD} smallest units from ${RECIPIENT} to ${TO}"
-  invoke withdraw_held_to --recipient "${RECIPIENT}" --to "${TO}"
+  echo "==> Withdrawing ${HELD} smallest units from ${RECIPIENT} to ${TO} (${TOKEN})"
+  invoke withdraw_held_to --recipient "${RECIPIENT}" --token "${TOKEN}" --to "${TO}"
 else
   echo "==> Withdrawing ${HELD} smallest units to ${RECIPIENT}"
   invoke withdraw_held --recipient "${RECIPIENT}" --token "${TOKEN}"

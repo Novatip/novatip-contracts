@@ -79,7 +79,7 @@ entries archive independently.
 | `FeeBps` | Instance | `set_fee_bps` | `get_fee_bps` and tip settlement | With the shared instance TTL | Restore the instance; absent fee state defaults to zero. |
 | `WasmHash` | Instance | Successful `upgrade` | The next `upgrade` event | With the shared instance TTL | Restore the instance; absent history is reported as `previous_hash: None`. |
 | `MaxTip(jar_id)` | Persistent | `set_max_tip_amount`, clear, and `rename_jar` | Tip validation, previews and maximum-tip reads | Set/read and tip paths extend the entry | Restore to recover the cap; a never-set maximum is `None`. |
-| `PendingRemoval(jar_id)` | Persistent | `request_recipient_removal`; cleared by `cancel_recipient_removal`, `execute_recipient_removal`, `delete_jar` and `rename_jar` | `cancel_recipient_removal`, `execute_recipient_removal` | Extended when the request is written | Restore to recover the request; losing it only means the owner must announce it again. |
+| `PendingRemoval(jar_id)` | Persistent | `request_recipient_removal`; cleared by `cancel_recipient_removal`, `execute_recipient_removal`, `delete_jar` and `rename_jar` | `cancel_recipient_removal`, `execute_recipient_removal` | Extended when the request is written | Restore to recover the request; losing it only means the owner must announce it again. `rename_jar` drops it and emits `rm_cancel` for the old slug. |
 | `AllowedTokens` | Instance | `__constructor`, `allow_token`, `disallow_token` | `get_allowed_tokens` | With the shared instance TTL | Restore the instance; older deployments without the list fall back to the default token. |
 | `SchemaVersion` | Instance | `migrate` | `migrate` | With the shared instance TTL | Restore the instance; an absent version is treated as zero so migration can run. |
 
@@ -173,11 +173,11 @@ one belongs to a jar, the other to a `(jar, supporter)` pair.
 | `transfer_jar_ownership(jar_id, new_owner)` | current jar `owner` and `new_owner` | Hand control of a jar to `new_owner`. The exact `(jar_id, new_owner)` pair must be signed by both parties; a transfer to the current owner is rejected. Splits are unchanged. Emits a `jar_xfer` event carrying both owners. |
 | `admin_recover_jar(jar_id, new_owner)` | contract admin | Reassign a jar whose owner key is lost. No owner signature is required; shares and jar flags are preserved. Emits `jar_recov`. |
 | `delete_jar(jar_id)` | current jar `owner`, plus **every current recipient** when the jar is locked (#223) | Delete a registered jar and free its slug so it can be recreated. Removes the jar, its stats, and any minimum-tip value for that slug. Emits a `jar_del` event with the jar id as a topic. |
-| `rename_jar(jar_id, new_jar_id)` | jar `owner`, plus the [`registrar`](#glossary-registrar)'s co-signature over `(new_jar_id, owner)` while one is registered (#224) | Move a jar, its stats and its minimum to a new slug. The old slug stops resolving immediately; `new_jar_id` must be free and pass the same length checks as `create_jar`. Emits a `jar_rnm` event with the old jar id as a topic and `JarRenamedEvent { version, jar_id, new_jar_id }` data. |
+| `rename_jar(jar_id, new_jar_id)` | jar `owner`, plus the [`registrar`](#glossary-registrar)'s co-signature over `(new_jar_id, owner)` while one is registered (#224) | Move a jar, its stats and its minimum to a new slug. The old slug stops resolving immediately; `new_jar_id` must be free and pass the same length checks as `create_jar`. If a recipient-removal request is pending, it is dropped and a `rm_cancel` event is published for the old slug. Emits a `jar_rnm` event with the old jar id as a topic and `JarRenamedEvent { version, jar_id, new_jar_id }` data. |
 | `tip(from, jar_id, amount, message)` | `from` | Move `amount` USDC out of `from` and route it across the jar's recipients. A recipient who cannot receive the token has their share **escrowed in the contract** (see `get_held`/`withdraw_held`) instead of reverting the tip. Emits a `tip` event carrying the per-recipient breakdown. Rejects amounts below the jar's minimum with `BelowMinTipAmount`. |
 | `get_held(recipient, token) -> i128` | — | How much the contract is holding ([held](#glossary-held)) for `recipient` in `token` because a past tip could not deliver their share. `0` when nothing is held. |
 | `withdraw_held(recipient, token)` | `recipient` | Pay a recipient their balance held in `token` once they can receive again. Pays only that token's balance. Rejected with `NothingHeld` when nothing is owed in `token`. Emits a `withdraw` event with `HeldWithdrawnEvent { version, amount, token }` data. |
-| `withdraw_held_to(recipient, to)` | `recipient` | Pay `recipient`'s balance held in the default token to `to` instead (#311), for an account that can no longer receive the token. Rejects `to` equal to the contract or the token (`InvalidRecipient`) and `NothingHeld` when nothing is owed. Emits a `wd_to` event with topics `(wd_to, recipient)` and `HeldWithdrawnToEvent { version, amount, to }` data. |
+| `withdraw_held_to(recipient, token, to)` | `recipient` | Pay `recipient`'s balance held in `token` to `to` instead (#311), for an account that can no longer receive the token. Rejects `to` equal to the contract or any allowed token (`InvalidRecipient`) and `NothingHeld` when nothing is owed. Emits a `wd_to` event with topics `(wd_to, recipient)` and `HeldWithdrawnToEvent { version, amount, to, token }` data. |
 | `create_recurring(supporter, jar_id, amount, period_ledgers, message) -> u128` | `supporter` | Register a recurring-tip schedule. Validates the jar exists and the amount/message pass the same checks `tip` applies; `period_ledgers` must be non-zero. Assigns a fresh id, stores the entry with its first `next_due_ledger`, and emits a `recr_add` event. Returns the id. Rejects a schedule that would move no funds with `NoFundsMoved`. The schedule is bound to the jar's internal uid, not just its slug (see [recurring tips and jar changes](#recurring-tips-and-jar-changes)). The schedule moves funds through `collect_recurring`: the supporter must have approved this contract as a token spender for at least `amount` per period. |
 | `cancel_recurring(caller, id)` | `caller`: the entry's `supporter` or the jar's `owner` | Remove a recurring-tip record. Either party may cancel (#324); anyone else gets `NotAuthorized`. Emits a `recr_del` event naming who cancelled. |
 | `cancel_recurring(id)` | the entry's `supporter` | Remove a recurring-tip record. Emits a `recr_del` event. |
@@ -274,7 +274,7 @@ treated as the jar's normal owner and can use the owner-authorized functions.
 | `transfer_jar_ownership(jar_id, new_owner)` | current jar `owner` and `new_owner` | `JarNotFound` → `InvalidRecipient` (new owner is the contract itself or the token) → `SameOwner` (new owner is the current owner) | Hand control of a jar to `new_owner`. The exact `(jar_id, new_owner)` pair is signed by both owners. Splits are unchanged. Emits a `jar_xfer` event carrying both owners. |
 | `admin_recover_jar(jar_id, new_owner)` | contract admin | `JarNotFound` → `InvalidRecipient` (new owner is current owner, contract, or token) | Reassign a jar after owner-key loss. Preserves splits and flags; emits `jar_recov`. |
 | `delete_jar(jar_id)` | current jar `owner`, plus every current recipient when the jar is locked | `JarNotFound` | Delete a registered jar and free its slug for reuse. Removes the jar, its stats, and the associated minimum-tip value. Emits a `jar_del` event with the jar id as a topic. |
-| `rename_jar(jar_id, new_jar_id)` | jar `owner` (+ registrar co-auth over `(new_jar_id, owner)` when set) | `InvalidJarId` (new id not a canonical `@`-prefixed `[a-z0-9_-]{3,32}` slug) → `JarNotFound` → `JarIdInUse` | Move a jar, its stats and its minimum to `new_jar_id`. The old id stops resolving once the move is complete. Emits a `jar_rnm` event with the old jar id as a topic and `JarRenamedEvent { version, jar_id, new_jar_id }` data. |
+| `rename_jar(jar_id, new_jar_id)` | jar `owner` (+ registrar co-auth over `(new_jar_id, owner)` when set) | `InvalidJarId` (new id not a canonical `@`-prefixed `[a-z0-9_-]{3,32}` slug) → `JarNotFound` → `JarIdInUse` | Move a jar, its stats and its minimum to `new_jar_id`. The old id stops resolving once the move is complete. A pending recipient-removal request is dropped and emits `rm_cancel` for the old slug. Emits a `jar_rnm` event with the old jar id as a topic and `JarRenamedEvent { version, jar_id, new_jar_id }` data. |
 | `tip(from, jar_id, amount, message)` | `from` | `ContractPaused` → `NotInitialized` → `AmountZero` (amount = 0) / `AmountNegative` (amount < 0) → `MessageTooLong` → `JarNotFound` → `JarPaused` → `BelowMinTipAmount` → `AboveMaxTipAmount` → `SplitAmountTooSmall` (a share truncates to zero) / `AmountOverflow` (`amount * bps` overflows `i128`) → `InsufficientBalance` (checked against what the plan moves, fee included) | Transfer `amount` USDC from `from`, split across the jar's recipients. Emits a `tip` event carrying the per-recipient breakdown. Rejects amounts below the jar's minimum with `BelowMinTipAmount` and amounts that cannot pay every recipient with `SplitAmountTooSmall`; see [the smallest amount a jar accepts](#the-smallest-amount-a-jar-accepts-86). A failing token `transfer` reverts the whole call with the **token contract's own error**, not one of this contract's codes (e.g. an insufficient balance). |
 | `get_jar(jar_id) -> Jar` | — | `JarNotFound` | Read a jar's configuration. Panics with `JarNotFound` if the slug is free. |
 | `get_jar_owner(jar_id) -> Address` | — | `JarNotFound` | Read just a jar's owner. Panics with `JarNotFound` if the slug is free. |
@@ -592,7 +592,7 @@ stellar contract invoke --id "$CONTRACT_ID" --network testnet --source recipient
 checks the trustline, withdraws, and reads the balance back. It fails with
 `NothingHeld` (18) when nothing is owed. If the recipient's own account can
 never receive the token (a lost key, or an account the issuer will not
-authorise), the recipient can sign `withdraw_held_to(recipient, to)` to send
+authorise), the recipient can sign `withdraw_held_to(recipient, token, to)` to send
 the balance to another address. That publishes `wd_to` instead.
 
 ### If it is never withdrawn
@@ -620,7 +620,8 @@ A held share is keyed by the recipient **and** the token it was paid in
 (`Held(recipient, token)`, #219). A share held from `tip_in_token` in another
 token is therefore withdrawn with `withdraw_held(recipient, token)` and paid in
 that same token; it never touches the default token's balance. Withdraw each
-token separately. `withdraw_held_to` pays only the default-token balance.
+token separately. `withdraw_held_to` takes the same `token` as `withdraw_held`.
+Disallowing a token never blocks withdrawals of balances already held in it.
 
 ## Recurring tips and jar changes
 
@@ -765,6 +766,10 @@ that nobody touches is archived silently, and the failure would look like
 "EURC stopped working" with no admin action behind it — the one behaviour an
 allowlist must not have. Instance storage is extended with the contract
 instance, so an entry cannot expire ahead of the contract that reads it.
+
+Disallowing a token only stops new tips in that token. Funds already held for a
+recipient in that token remain withdrawable with `withdraw_held` or
+`withdraw_held_to`; the allowlist is not consulted on withdrawal.
 
 ### The minimum tip, and the decision recorded here
 
@@ -1086,7 +1091,7 @@ paid only for that token and the call fails with `NothingHeld` when it is zero.
 ### Withdraw held funds to another address
 
 If the original recipient cannot receive the token again, call
-`withdraw_held_to(recipient, to)` from the original recipient address. This
+`withdraw_held_to(recipient, token, to)` from the original recipient address. This
 uses the default token and pays `to`; the destination cannot be the contract
 or token address. Confirm the held balance and destination before signing.
 
