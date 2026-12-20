@@ -57,6 +57,7 @@ Stellar Asset Contract validation and `InvalidToken` (#363).
 ### Fixed
 
 - `allow_token` for an already-allowed token, and `disallow_token` for a token that is not allowed, are now silent no-ops instead of publishing `tk_allow` / `tk_dis` again (#385).
+- `transfer_jar_ownership` and `admin_recover_jar` now drop any pending recipient removal and publish `rm_cancel` when one existed, so the new owner never inherits a removal announced by the previous owner (#372).
 - `main` compiles again. Merges of #219–#239 left an unclosed brace in `collect_recurring`, a duplicate `DataKey::Held` variant, a duplicate `assign_jar_uid` helper (and `create_jar` calling it twice, burning two uids per jar), and an `Error` enum with `NotAuthorized` defined three times and `InvalidToken` sharing its number 44. `NotAuthorized` stays 44, as documented and pinned; `InvalidToken` is appended as **49**. `version()` is now `15`.
 - `create_jar`, `update_splits`, and `change_recipient` reject any allowlisted token as a recipient (not only the default token), preventing shares from being locked to a token contract address (#380).
 - `admin_recover_jar` refreshes the lifetimes of all existing per-jar entries (settings, stats, uid) alongside the jar (#381).

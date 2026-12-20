@@ -1,6 +1,6 @@
 {
   "generators": {
-    "address": 10,
+    "address": 11,
     "nonce": 0
   },
   "auth": [
@@ -39,7 +39,7 @@
                 {
                   "i128": {
                     "hi": 0,
-                    "lo": 650813071
+                    "lo": 835722621
                   }
                 }
               ]
@@ -73,7 +73,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 1373
+                            "u32": 672
                           }
                         },
                         {
@@ -93,7 +93,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 520
+                            "u32": 1467
                           }
                         },
                         {
@@ -113,7 +113,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 4677
+                            "u32": 621
                           }
                         },
                         {
@@ -133,7 +133,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 133
+                            "u32": 2874
                           }
                         },
                         {
@@ -153,7 +153,7 @@
                             "symbol": "bps"
                           },
                           "val": {
-                            "u32": 3297
+                            "u32": 1823
                           }
                         },
                         {
@@ -162,6 +162,26 @@
                           },
                           "val": {
                             "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "map": [
+                        {
+                          "key": {
+                            "symbol": "bps"
+                          },
+                          "val": {
+                            "u32": 2543
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "to"
+                          },
+                          "val": {
+                            "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
                           }
                         }
                       ]
@@ -185,7 +205,7 @@
               "function_name": "set_fee_bps",
               "args": [
                 {
-                  "u32": 142
+                  "u32": 247
                 }
               ]
             }
@@ -212,7 +232,7 @@
                 {
                   "i128": {
                     "hi": 0,
-                    "lo": 650813071
+                    "lo": 835722621
                   }
                 },
                 {
@@ -237,7 +257,7 @@
                     {
                       "i128": {
                         "hi": 0,
-                        "lo": 9241545
+                        "lo": 20642348
                       }
                     }
                   ]
@@ -260,7 +280,7 @@
                     {
                       "i128": {
                         "hi": 0,
-                        "lo": 88087770
+                        "lo": 54773394
                       }
                     }
                   ]
@@ -283,7 +303,7 @@
                     {
                       "i128": {
                         "hi": 0,
-                        "lo": 33361719
+                        "lo": 119572276
                       }
                     }
                   ]
@@ -306,7 +326,7 @@
                     {
                       "i128": {
                         "hi": 0,
-                        "lo": 300063002
+                        "lo": 50616484
                       }
                     }
                   ]
@@ -329,7 +349,7 @@
                     {
                       "i128": {
                         "hi": 0,
-                        "lo": 8532901
+                        "lo": 234254070
                       }
                     }
                   ]
@@ -352,7 +372,30 @@
                     {
                       "i128": {
                         "hi": 0,
-                        "lo": 211526134
+                        "lo": 148589133
+                      }
+                    }
+                  ]
+                }
+              },
+              "sub_invocations": []
+            },
+            {
+              "function": {
+                "contract_fn": {
+                  "contract_address": "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL",
+                  "function_name": "transfer",
+                  "args": [
+                    {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
+                    },
+                    {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                    },
+                    {
+                      "i128": {
+                        "hi": 0,
+                        "lo": 207274916
                       }
                     }
                   ]
@@ -364,6 +407,7 @@
         }
       ]
     ],
+    [],
     [],
     [],
     [],
@@ -583,7 +627,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 1373
+                                  "u32": 672
                                 }
                               },
                               {
@@ -603,7 +647,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 520
+                                  "u32": 1467
                                 }
                               },
                               {
@@ -623,7 +667,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 4677
+                                  "u32": 621
                                 }
                               },
                               {
@@ -643,7 +687,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 133
+                                  "u32": 2874
                                 }
                               },
                               {
@@ -663,7 +707,7 @@
                                   "symbol": "bps"
                                 },
                                 "val": {
-                                  "u32": 3297
+                                  "u32": 1823
                                 }
                               },
                               {
@@ -672,6 +716,26 @@
                                 },
                                 "val": {
                                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "map": [
+                              {
+                                "key": {
+                                  "symbol": "bps"
+                                },
+                                "val": {
+                                  "u32": 2543
+                                }
+                              },
+                              {
+                                "key": {
+                                  "symbol": "to"
+                                },
+                                "val": {
+                                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
                                 }
                               }
                             ]
@@ -788,7 +852,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 650813071
+                          "lo": 835722621
                         }
                       }
                     }
@@ -865,7 +929,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 650813071
+                          "lo": 835722621
                         }
                       }
                     }
@@ -953,7 +1017,7 @@
                           ]
                         },
                         "val": {
-                          "u32": 142
+                          "u32": 247
                         }
                       },
                       {
@@ -1115,7 +1179,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 9241545
+                          "lo": 20642348
                         }
                       }
                     },
@@ -1261,7 +1325,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 88087770
+                          "lo": 54773394
                         }
                       }
                     },
@@ -1334,7 +1398,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 33361719
+                          "lo": 119572276
                         }
                       }
                     },
@@ -1407,7 +1471,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 300063002
+                          "lo": 50616484
                         }
                       }
                     },
@@ -1480,7 +1544,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 8532901
+                          "lo": 234254070
                         }
                       }
                     },
@@ -1553,7 +1617,80 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 211526134
+                          "lo": 148589133
+                        }
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "authorized"
+                      },
+                      "val": {
+                        "bool": true
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "clawback"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "ext": "v0"
+          },
+          518400
+        ]
+      ],
+      [
+        {
+          "contract_data": {
+            "contract": "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL",
+            "key": {
+              "vec": [
+                {
+                  "symbol": "Balance"
+                },
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                }
+              ]
+            },
+            "durability": "persistent"
+          }
+        },
+        [
+          {
+            "last_modified_ledger_seq": 0,
+            "data": {
+              "contract_data": {
+                "ext": "v0",
+                "contract": "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL",
+                "key": {
+                  "vec": [
+                    {
+                      "symbol": "Balance"
+                    },
+                    {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                    }
+                  ]
+                },
+                "durability": "persistent",
+                "val": {
+                  "map": [
+                    {
+                      "key": {
+                        "symbol": "amount"
+                      },
+                      "val": {
+                        "i128": {
+                          "hi": 0,
+                          "lo": 207274916
                         }
                       }
                     },
