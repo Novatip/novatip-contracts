@@ -41,13 +41,12 @@ fn scripted_session_snapshots_the_full_event_list() {
         .iter()
         .filter(|(address, _, _)| *address == s.contract)
         .filter_map(|(_, topics, _)| topics.get(0))
-        .filter_map(|topic| Symbol::try_from_val(env, topic).ok())
+        .filter_map(|topic| Symbol::try_from_val(env, &topic).ok())
         .collect();
 
     assert_eq!(
         event_names,
-        vec![
-            env,
+        std::vec![
             symbol_short!("jar_crtd"),
             symbol_short!("min_tip"),
             symbol_short!("tip"),

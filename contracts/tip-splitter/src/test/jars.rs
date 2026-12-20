@@ -2191,3 +2191,189 @@ fn ownership_changes_reject_an_allowlisted_non_default_token() {
     );
     assert_eq!(client.get_jar(&jar_id).owner, owner);
 }
+
+// ---------------------------------------------------------------------------
+// #372 — pending recipient removal must be cleared on ownership change
+// ---------------------------------------------------------------------------
+
+/// A pending removal is an announcement by a specific owner. When ownership
+/// transfers, the removal must be dropped and an `rm_cancel` event published.
+/// The new owner must not be able to execute it after the delay elapses.
+#[test]
+fn transfer_jar_ownership_clears_pending_removal_and_emits_rm_cancel() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let bob = Address::generate(env);
+    let jar_id = String::from_str(env, "@xfer-rm");
+
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![
+            env,
+            Split {
+                to: alice.clone(),
+                bps: 5000,
+            },
+            Split {
+                to: bob.clone(),
+                bps: 5000,
+            },
+        ],
+    );
+    client.lock_splits(&jar_id);
+    client.request_recipient_removal(&jar_id, &bob);
+
+    // Confirm a removal is pending.
+    assert!(client.get_pending_recipient_removal(&jar_id).is_some());
+
+    // Transfer ownership; the pending removal should vanish.
+    client.transfer_jar_ownership(&jar_id, &new_owner);
+
+    assert!(
+        client.get_pending_recipient_removal(&jar_id).is_none(),
+        "pending removal must be cleared after transfer_jar_ownership"
+    );
+
+    // An rm_cancel event must have been published.
+    let cancel_topics = vec![
+        env,
+        symbol_short!("rm_cancel").into_val(env),
+        jar_id.clone().into_val(env),
+    ];
+    let cancel_evs: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|e| e.0 == s.contract && e.1 == cancel_topics)
+        .collect();
+    assert_eq!(
+        cancel_evs.len(),
+        1,
+        "transfer_jar_ownership must publish exactly one rm_cancel event when a removal was pending"
+    );
+    let cancel: RemovalCancelledEvent =
+        TryFromVal::try_from_val(env, &cancel_evs[0].2).expect("rm_cancel event data shape");
+    assert_eq!(cancel.recipient, bob);
+    assert_eq!(cancel.caller, owner);
+
+    // Even after the removal delay, the new owner cannot execute the stale removal.
+    env.ledger()
+        .with_mut(|l| l.sequence_number += 120_960 + 1);
+    assert_eq!(
+        client.try_execute_recipient_removal(&jar_id),
+        Err(Ok(Error::RemovalNotRequested.into()))
+    );
+}
+
+/// Same invariant for admin_recover_jar: a pending removal must be dropped
+/// when the admin reassigns the jar to a new owner.
+#[test]
+fn admin_recover_jar_clears_pending_removal_and_emits_rm_cancel() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let bob = Address::generate(env);
+    let jar_id = String::from_str(env, "@recov-rm");
+
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![
+            env,
+            Split {
+                to: alice.clone(),
+                bps: 5000,
+            },
+            Split {
+                to: bob.clone(),
+                bps: 5000,
+            },
+        ],
+    );
+    client.lock_splits(&jar_id);
+    client.request_recipient_removal(&jar_id, &bob);
+
+    // Confirm a removal is pending.
+    assert!(client.get_pending_recipient_removal(&jar_id).is_some());
+
+    // Admin recovers the jar to a new owner; the pending removal should vanish.
+    client.admin_recover_jar(&jar_id, &new_owner);
+
+    assert!(
+        client.get_pending_recipient_removal(&jar_id).is_none(),
+        "pending removal must be cleared after admin_recover_jar"
+    );
+
+    // An rm_cancel event must have been published.
+    let cancel_topics = vec![
+        env,
+        symbol_short!("rm_cancel").into_val(env),
+        jar_id.clone().into_val(env),
+    ];
+    let cancel_evs: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|e| e.0 == s.contract && e.1 == cancel_topics)
+        .collect();
+    assert_eq!(
+        cancel_evs.len(),
+        1,
+        "admin_recover_jar must publish exactly one rm_cancel event when a removal was pending"
+    );
+    let cancel: RemovalCancelledEvent =
+        TryFromVal::try_from_val(env, &cancel_evs[0].2).expect("rm_cancel event data shape");
+    assert_eq!(cancel.recipient, bob);
+    assert_eq!(cancel.caller, owner);
+
+    // Even after the removal delay, the new owner cannot execute the stale removal.
+    env.ledger()
+        .with_mut(|l| l.sequence_number += 120_960 + 1);
+    assert_eq!(
+        client.try_execute_recipient_removal(&jar_id),
+        Err(Ok(Error::RemovalNotRequested.into()))
+    );
+}
+
+/// When no pending removal exists, transfer_jar_ownership must not publish
+/// a spurious rm_cancel event.
+#[test]
+fn transfer_jar_ownership_without_pending_removal_emits_no_rm_cancel() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@xfer-no-rm");
+    solo_jar(env, &client, "@xfer-no-rm", &owner, &Address::generate(env));
+
+    client.transfer_jar_ownership(&jar_id, &new_owner);
+
+    let cancel_topics = vec![
+        env,
+        symbol_short!("rm_cancel").into_val(env),
+        jar_id.clone().into_val(env),
+    ];
+    let cancel_evs: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|e| e.0 == s.contract && e.1 == cancel_topics)
+        .collect();
+    assert_eq!(
+        cancel_evs.len(),
+        0,
+        "no rm_cancel must be emitted when there was no pending removal"
+    );
+}
