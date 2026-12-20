@@ -4,6 +4,56 @@ All notable changes to `novatip-contracts` are documented here.
 
 ## [Unreleased]
 
+### Interface history
+
+The interface-version table in `docs/CONTRACT.md` links to these stable
+entries so consumers can review the change associated with each version.
+
+#### Interface v1
+Initial numbered interface and version detection (#167, #168, #169, #170, #171).
+
+#### Interface v2
+Recurring collection, previews, hooks, and registrar support (#175, #176, #177, #178).
+
+#### Interface v3
+Protocol fees and fee-bearing tip events (#78, #79).
+
+#### Interface v4
+Batch tipping with `tip_many` (#84).
+
+#### Interface v5
+Jar pausing and deletion (#45).
+
+#### Interface v6
+Unified split-event payload for `leave_jar`.
+
+#### Interface v7
+Versioned admin, lock, withdrawal, transfer, and upgrade events (#330–#334).
+
+#### Interface v8
+Recurring updates, jar info, token limits, migration, and expanded batch tips (#316–#325).
+
+#### Interface v9
+Admin jar recovery (#52).
+
+#### Interface v10
+Recipient replacement, held-fund redirection, and fee recipients (#310–#312).
+
+#### Interface v11
+Locked-jar recipient recovery and stable error numbering (#239, #241).
+
+#### Interface v12
+Token-keyed held balances (#219).
+
+#### Interface v13
+Recurring schedules bound to jar identity (#222).
+
+#### Interface v14
+Protocol fees escrowed when the payee cannot receive them (#226).
+
+#### Interface v15
+Stellar Asset Contract validation and `InvalidToken` (#363).
+
 ### Fixed
 
 - `allow_token` for an already-allowed token, and `disallow_token` for a token that is not allowed, are now silent no-ops instead of publishing `tk_allow` / `tk_dis` again (#385).

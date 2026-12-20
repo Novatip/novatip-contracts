@@ -1013,9 +1013,9 @@ nothing observable did is a version consumers stop trusting.
 
 This build ships `version() == 14`. Every bump since `version()` was added:
 
-| Version | What it added or changed | Issues |
+| Version | What it added or changed | Changelog |
 |---------|--------------------------|--------|
-| 1 | First numbered interface. Covers the escrow (`held`) breakdown in the `tip` event and `get_held` / `withdraw_held`, the token allowlist (`allow_token`, `disallow_token`, `is_token_allowed`, `tip_in_token`), the totals views (`get_jar_stats`, `get_supporter_stats`), the sequence-numbered `tip` event with `get_tip_count`, and `version()` itself. | #167, #168, #169, #170, #171 |
+| [1](../CHANGELOG.md#interface-v1) | First numbered interface. Covers the escrow (`held`) breakdown in the `tip` event and `get_held` / `withdraw_held`, the token allowlist (`allow_token`, `disallow_token`, `is_token_allowed`, `tip_in_token`), the totals views (`get_jar_stats`, `get_supporter_stats`), the sequence-numbered `tip` event with `get_tip_count`, and `version()` itself. | #167, #168, #169, #170, #171 |
 | 2 | Adds `collect_recurring`, `preview_tip`, `set_tip_hook` / `get_tip_hook`, `set_registrar` / `get_registrar`, and the `tip_hook` and `reg_set` events. Makes the `tip` event data one canonical struct for every settle path. Renumbers the colliding error codes 14/15/16 to 19–22. | #175, #176, #177, #178 |
 | 3 | Adds the protocol fee: `set_fee_bps` / `get_fee_bps`, the `fee_set` event, the `FeeTooHigh` error (35) and the `fee` field in the `tip` event. A tipper who is also a recipient now keeps their own share, which `preview_tip` reports. | #78, #79 |
 | 4 | Adds `tip_many`, the `TipRequest` type and the `BatchEmpty` (37) / `BatchTooLarge` (38) errors. No existing function, error or event changed. | #84 |
@@ -1032,6 +1032,63 @@ This build ships `version() == 14`. Every bump since `version()` was added:
 | 15 | `allow_token` and the constructor reject an address that is not a Stellar Asset Contract with the new `InvalidToken` error (49). It was merged with the number 44, which collided with `NotAuthorized`; it is appended as 49 instead. No function signature changed. | #363 |
 
 `CHANGELOG.md` has the full entry for each change.
+
+The version rows above are also the changelog index: use the issue links in a
+row to jump to the corresponding entry in `CHANGELOG.md`.
+
+| Version | Changelog entry |
+|---------|-----------------|
+| 1 | [Interface v1](../CHANGELOG.md#interface-v1) |
+| 2 | [Interface v2](../CHANGELOG.md#interface-v2) |
+| 3 | [Interface v3](../CHANGELOG.md#interface-v3) |
+| 4 | [Interface v4](../CHANGELOG.md#interface-v4) |
+| 5 | [Interface v5](../CHANGELOG.md#interface-v5) |
+| 6 | [Interface v6](../CHANGELOG.md#interface-v6) |
+| 7 | [Interface v7](../CHANGELOG.md#interface-v7) |
+| 8 | [Interface v8](../CHANGELOG.md#interface-v8) |
+| 9 | [Interface v9](../CHANGELOG.md#interface-v9) |
+| 10 | [Interface v10](../CHANGELOG.md#interface-v10) |
+| 11 | [Interface v11](../CHANGELOG.md#interface-v11) |
+| 12 | [Interface v12](../CHANGELOG.md#interface-v12) |
+| 13 | [Interface v13](../CHANGELOG.md#interface-v13) |
+| 14 | [Interface v14](../CHANGELOG.md#interface-v14) |
+| 15 | [Interface v15](../CHANGELOG.md#interface-v15) |
+
+## Recipient operations
+
+Recipients can manage only their own participation and held funds; they do not
+need the jar owner for these operations.
+
+### Change recipient
+
+Call `change_recipient(jar_id, old, new)` from the `old` recipient address.
+The contract replaces that address in place, preserving its basis-point share,
+position, and the jar's lock. The new address must not already be a recipient
+and must be a valid account address. Read the jar before and after the call to
+confirm the split changed as intended.
+
+### Leave a jar
+
+Call `leave_jar(jar_id, recipient)` from the recipient address. The recipient
+is removed and its share is added to the last remaining split, keeping the
+total at 10,000 basis points. A sole recipient cannot leave. Check membership
+first with `is_recipient`; the call fails with `NotRecipient` when the address
+is not present.
+
+### Withdraw held funds
+
+When a recipient could not receive a past tip because the token trustline was
+missing, the share is held by the contract. Read it with
+`get_held(recipient, token)`. After the recipient can receive that token, call
+`withdraw_held(recipient, token)` from the recipient address. The balance is
+paid only for that token and the call fails with `NothingHeld` when it is zero.
+
+### Withdraw held funds to another address
+
+If the original recipient cannot receive the token again, call
+`withdraw_held_to(recipient, to)` from the original recipient address. This
+uses the default token and pays `to`; the destination cannot be the contract
+or token address. Confirm the held balance and destination before signing.
 
 **How a client should use it.** Treat an unrecognised number as "newer than I
 was built for", not as an error. Every field a lower version documented still
