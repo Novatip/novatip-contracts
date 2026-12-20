@@ -6,6 +6,7 @@ All notable changes to `novatip-contracts` are documented here.
 
 ### Fixed
 
+- `allow_token` for an already-allowed token, and `disallow_token` for a token that is not allowed, are now silent no-ops instead of publishing `tk_allow` / `tk_dis` again (#385).
 - `main` compiles again. Merges of #219–#239 left an unclosed brace in `collect_recurring`, a duplicate `DataKey::Held` variant, a duplicate `assign_jar_uid` helper (and `create_jar` calling it twice, burning two uids per jar), and an `Error` enum with `NotAuthorized` defined three times and `InvalidToken` sharing its number 44. `NotAuthorized` stays 44, as documented and pinned; `InvalidToken` is appended as **49**. `version()` is now `15`.
 - `Jar.splits` is published as `Vec<Split>` again. A storage-alias refactor had renamed its element type to `CompactSplit` in the contract spec, a type the spec never defines, which breaks generated bindings. The stored data is unchanged.
 - Supporter totals are keyed by an internal jar uid instead of the reusable slug: after `delete_jar` plus `create_jar` the new jar starts with no supporter history, and `rename_jar` moves the totals with the jar. Jars created before this change keep their slug-keyed totals (#225).
