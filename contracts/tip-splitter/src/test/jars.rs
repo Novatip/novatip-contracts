@@ -2444,3 +2444,98 @@ fn transfer_jar_ownership_without_pending_removal_emits_no_rm_cancel() {
         "no rm_cancel must be emitted when there was no pending removal"
     );
 }
+
+// ---------------------------------------------------------------------------
+// #379 — change_recipient resolves a pending removal naming the replaced address
+// ---------------------------------------------------------------------------
+
+/// A pending removal names a recipient. When that recipient replaces itself via
+/// `change_recipient`, the announcement can no longer execute — the splits it
+/// snapshotted have changed — so the request is dropped and an `rm_cancel` event
+/// published, leaving no orphaned entry in storage (#379).
+#[test]
+fn change_recipient_clears_pending_removal_naming_old() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let (jar_id, alice, bob, _) = fee_jar(&s, "@chg_rm", 0);
+    let carol = Address::generate(env);
+
+    client.lock_splits(&jar_id);
+    client.request_recipient_removal(&jar_id, &alice);
+    assert!(client.get_pending_recipient_removal(&jar_id).is_some());
+
+    // `alice` — the address the removal names — hands its share to `carol`.
+    client.change_recipient(&jar_id, &alice, &carol);
+
+    assert!(
+        client.get_pending_recipient_removal(&jar_id).is_none(),
+        "no orphaned pending removal must remain after change_recipient"
+    );
+
+    // Exactly one rm_cancel for this jar, naming the departed address.
+    let cancel_topics = vec![
+        env,
+        symbol_short!("rm_cancel").into_val(env),
+        jar_id.clone().into_val(env),
+    ];
+    let cancel_evs: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|e| e.0 == s.contract && e.1 == cancel_topics)
+        .collect();
+    assert_eq!(
+        cancel_evs.len(),
+        1,
+        "change_recipient must publish exactly one rm_cancel when a removal naming `old` was pending"
+    );
+    let cancel: RemovalCancelledEvent =
+        TryFromVal::try_from_val(env, &cancel_evs[0].2).expect("rm_cancel event data shape");
+    assert_eq!(cancel.recipient, alice);
+    assert_eq!(cancel.caller, alice);
+
+    // The split actually moved to carol, keeping bps and position.
+    let jar = client.get_jar(&jar_id);
+    let first = jar.splits.get(0).unwrap();
+    assert_eq!((first.to, first.bps), (carol, 7000));
+    let second = jar.splits.get(1).unwrap();
+    assert_eq!((second.to, second.bps), (bob, 3000));
+
+    // Even after the delay there is nothing left to execute.
+    env.ledger()
+        .with_mut(|l| l.sequence_number += 120_960 + 1);
+    assert_eq!(
+        client.try_execute_recipient_removal(&jar_id),
+        Err(Ok(Error::RemovalNotRequested.into()))
+    );
+}
+
+/// With no pending removal, `change_recipient` emits no spurious `rm_cancel`.
+#[test]
+fn change_recipient_without_pending_removal_emits_no_rm_cancel() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let (jar_id, alice, _bob, _) = fee_jar(&s, "@chg_no_rm", 0);
+    let carol = Address::generate(env);
+
+    client.change_recipient(&jar_id, &alice, &carol);
+
+    let cancel_topics = vec![
+        env,
+        symbol_short!("rm_cancel").into_val(env),
+        jar_id.clone().into_val(env),
+    ];
+    let cancel_evs: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|e| e.0 == s.contract && e.1 == cancel_topics)
+        .collect();
+    assert_eq!(
+        cancel_evs.len(),
+        0,
+        "no rm_cancel must be emitted when there was no pending removal"
+    );
+}

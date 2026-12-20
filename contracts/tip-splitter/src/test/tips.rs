@@ -1743,25 +1743,36 @@ fn tip_cost_budget_1_recipient() {
     );
 }
 
-/// #267 — Guard the worst-case `tip_many` resource budget: `MAX_BATCH_TIPS` (10)
-/// distinct jars, each with `MAX_RECIPIENTS` (20) recipients (200 token transfers).
+/// #267 / #378 — Guard the worst-case `tip_many` resource budget:
+/// `MAX_BATCH_TIPS` (8) distinct jars, each with `MAX_RECIPIENTS` (20)
+/// recipients (160 token transfers).
+///
+/// A batch the contract accepts but the network rejects is unusable, so this
+/// asserts the measured resources against Stellar's per-transaction limits
+/// (`stellar network settings`, Protocol 30 — the same on testnet and mainnet).
+/// Re-run with `cargo test tip_many_cost_budget -- --nocapture` to reproduce.
 ///
 /// Measured figures (`env.cost_estimate()`):
-/// - CPU instructions: ~63,682,597
-/// - Memory bytes:     ~16,201,116
-/// - Read entries:     44 (34 before jar uids added one read per jar, #222/#225)
-/// - Write entries:    223 (200 recipient balances + 10 jar stats + 10 supporter stats
-///                          + tipper balance + token instance + splitter instance)
-/// - Read bytes:       20,488
-/// - Write bytes:      49,668
+/// - CPU instructions: ~50,946,000
+/// - Memory bytes:     ~12,961,000
+/// - Read entries:     36 (one per jar above the per-tip baseline, from the jar
+///                          uid added in #222/#225)
+/// - Write entries:    179 (160 recipient balances or `Held` entries + 8 jar
+///                          totals + 8 supporter totals + sender balance
+///                          + token instance + contract instance)
+/// - Read bytes:       ~16,390
+/// - Write bytes:      ~39,730
 #[test]
 fn tip_many_cost_budget_max_batch_with_full_jars() {
-    const MAX_BATCH_CPU_INSTRUCTIONS: u64 = 100_000_000;
-    const MAX_BATCH_MEMORY_BYTES: u64 = 40_000_000;
-    const MAX_BATCH_READ_ENTRIES: u32 = 50;
-    const MAX_BATCH_WRITE_ENTRIES: u32 = 230;
-    const MAX_BATCH_READ_BYTES: u32 = 30_000;
-    const MAX_BATCH_WRITE_BYTES: u32 = 65_536;
+    // Stellar per-transaction limits, Protocol 30 (`stellar network settings`):
+    // the network rejects a transaction that exceeds any one of them, so a
+    // batch has to clear all of them. See the cost section of docs/CONTRACT.md.
+    const NET_MAX_INSTRUCTIONS: u64 = 400_000_000; // tx_max_instructions
+    const NET_MEMORY_LIMIT: u64 = 41_943_040; // tx_memory_limit (40 MiB)
+    const NET_MAX_READ_ENTRIES: u32 = 200; // tx_max_disk_read_entries
+    const NET_MAX_WRITE_ENTRIES: u32 = 200; // tx_max_write_ledger_entries
+    const NET_MAX_READ_BYTES: u32 = 200_000; // tx_max_disk_read_bytes
+    const NET_MAX_WRITE_BYTES: u32 = 132_096; // tx_max_write_bytes
 
     let s = TestSetup::new();
     let env = &s.env;
@@ -1800,36 +1811,36 @@ fn tip_many_cost_budget_max_batch_with_full_jars() {
     let res = env.cost_estimate().resources();
 
     eprintln!(
-        "tip_many_10x20: cpu={cpu_used}, mem={mem_used}, read_entries={}, write_entries={}, read_bytes={}, write_bytes={}",
+        "tip_many_8x20: cpu={cpu_used}, mem={mem_used}, read_entries={}, write_entries={}, read_bytes={}, write_bytes={}",
         res.read_entries, res.write_entries, res.read_bytes, res.write_bytes
     );
 
     assert!(
-        cpu_used < MAX_BATCH_CPU_INSTRUCTIONS,
-        "worst-case tip_many CPU instructions exceeded ceiling: {cpu_used} >= {MAX_BATCH_CPU_INSTRUCTIONS}"
+        cpu_used < NET_MAX_INSTRUCTIONS,
+        "worst-case tip_many CPU instructions exceed the network limit: {cpu_used} >= {NET_MAX_INSTRUCTIONS}"
     );
     assert!(
-        mem_used < MAX_BATCH_MEMORY_BYTES,
-        "worst-case tip_many memory bytes exceeded ceiling: {mem_used} >= {MAX_BATCH_MEMORY_BYTES}"
+        mem_used < NET_MEMORY_LIMIT,
+        "worst-case tip_many memory bytes exceed the network limit: {mem_used} >= {NET_MEMORY_LIMIT}"
     );
     assert!(
-        res.read_entries <= MAX_BATCH_READ_ENTRIES,
-        "worst-case tip_many read entries exceeded ceiling: {} > {MAX_BATCH_READ_ENTRIES}",
+        res.read_entries <= NET_MAX_READ_ENTRIES,
+        "worst-case tip_many read entries exceed the network limit: {} > {NET_MAX_READ_ENTRIES}",
         res.read_entries
     );
     assert!(
-        res.write_entries <= MAX_BATCH_WRITE_ENTRIES,
-        "worst-case tip_many write entries exceeded ceiling: {} > {MAX_BATCH_WRITE_ENTRIES}",
+        res.write_entries <= NET_MAX_WRITE_ENTRIES,
+        "worst-case tip_many write entries exceed the network limit: {} > {NET_MAX_WRITE_ENTRIES}",
         res.write_entries
     );
     assert!(
-        res.read_bytes <= MAX_BATCH_READ_BYTES,
-        "worst-case tip_many read bytes exceeded ceiling: {} > {MAX_BATCH_READ_BYTES}",
+        res.read_bytes <= NET_MAX_READ_BYTES,
+        "worst-case tip_many read bytes exceed the network limit: {} > {NET_MAX_READ_BYTES}",
         res.read_bytes
     );
     assert!(
-        res.write_bytes <= MAX_BATCH_WRITE_BYTES,
-        "worst-case tip_many write bytes exceeded ceiling: {} > {MAX_BATCH_WRITE_BYTES}",
+        res.write_bytes <= NET_MAX_WRITE_BYTES,
+        "worst-case tip_many write bytes exceed the network limit: {} > {NET_MAX_WRITE_BYTES}",
         res.write_bytes
     );
 }

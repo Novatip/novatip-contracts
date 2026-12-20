@@ -137,6 +137,10 @@
           "type_": "u32"
         },
         {
+          "name": "max_allowed_tokens",
+          "type_": "u32"
+        },
+        {
           "name": "max_batch_tips",
           "type_": "u32"
         },
@@ -159,6 +163,14 @@
         {
           "name": "min_jar_id_len",
           "type_": "u32"
+        },
+        {
+          "name": "recipient_removal_delay_ledgers",
+          "type_": "u32"
+        },
+        {
+          "name": "reference_len",
+          "type_": "u32"
         }
       ]
     }
@@ -169,12 +181,24 @@
       "name": "JarInfo",
       "fields": [
         {
+          "name": "default_token_only",
+          "type_": "bool"
+        },
+        {
           "name": "fee_bps",
           "type_": "u32"
         },
         {
           "name": "locked",
           "type_": "bool"
+        },
+        {
+          "name": "max_tip_amount",
+          "type_": {
+            "option": {
+              "value_type": "i128"
+            }
+          }
         },
         {
           "name": "min_accepted_tip",

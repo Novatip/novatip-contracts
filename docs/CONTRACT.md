@@ -79,7 +79,7 @@ entries archive independently.
 | `FeeBps` | Instance | `set_fee_bps` | `get_fee_bps` and tip settlement | With the shared instance TTL | Restore the instance; absent fee state defaults to zero. |
 | `WasmHash` | Instance | Successful `upgrade` | The next `upgrade` event | With the shared instance TTL | Restore the instance; absent history is reported as `previous_hash: None`. |
 | `MaxTip(jar_id)` | Persistent | `set_max_tip_amount`, clear, and `rename_jar` | Tip validation, previews and maximum-tip reads | Set/read and tip paths extend the entry | Restore to recover the cap; a never-set maximum is `None`. |
-| `PendingRemoval(jar_id)` | Persistent | `request_recipient_removal`; cleared by `cancel_recipient_removal`, `execute_recipient_removal`, `delete_jar` and `rename_jar` | `cancel_recipient_removal`, `execute_recipient_removal` | Extended when the request is written | Restore to recover the request; losing it only means the owner must announce it again. `rename_jar` drops it and emits `rm_cancel` for the old slug. |
+| `PendingRemoval(jar_id)` | Persistent | `request_recipient_removal`; cleared by `cancel_recipient_removal`, `execute_recipient_removal`, `delete_jar`, `rename_jar` and `change_recipient` (when it replaces the named recipient) | `cancel_recipient_removal`, `execute_recipient_removal` | Extended when the request is written | Restore to recover the request; losing it only means the owner must announce it again. `rename_jar` drops it and emits `rm_cancel` for the old slug; `change_recipient` drops it the same way when it replaces the address the request names (#379). |
 | `AllowedTokens` | Instance | `__constructor`, `allow_token`, `disallow_token` | `get_allowed_tokens` | With the shared instance TTL | Restore the instance; older deployments without the list fall back to the default token. |
 | `SchemaVersion` | Instance | `migrate` | `migrate` | With the shared instance TTL | Restore the instance; an absent version is treated as zero so migration can run. |
 
@@ -107,10 +107,13 @@ Quick reference for bounds enforced by the contract:
 | Basis point denominator | `10_000` | `BPS_DENOM` | `SplitOutOfRange` (11), `SplitSumNot100Pct` (12) |
 | Maximum recipient count | `20` | `MAX_RECIPIENTS` | `TooManyRecipients` (6) |
 | Maximum message length | `280` bytes | `MAX_MESSAGE_LEN` | `MessageTooLong` (8) |
-| Maximum batch tips | `10` | `MAX_BATCH_TIPS` | `BatchTooLarge` (38) |
+| Maximum batch tips | `8` | `MAX_BATCH_TIPS` | `BatchTooLarge` (38) |
 | Maximum jar id length | `33` bytes (`@` + 32) | `MAX_JAR_SLUG_LEN + 1` | `InvalidJarId` (9) |
 | Minimum jar id length | `4` bytes (`@` + 3) | `MIN_JAR_SLUG_LEN + 1` | `InvalidJarId` (9) |
 | Maximum protocol fee | `500` bps (5%) | `MAX_FEE_BPS` | `FeeTooHigh` (35) |
+| Maximum allowlist size | `10` tokens | `MAX_ALLOWED_TOKENS` | `TooManyAllowedTokens` (40) |
+| Recipient-removal delay | `120_960` ledgers (~7 days) | `RECIPIENT_REMOVAL_DELAY_LEDGERS` | — (a wait, not a rejection) |
+| Client reference size | `32` bytes | `REFERENCE_LEN` | — (fixed by the entry-point signature) |
 
 ## Types
 
@@ -120,19 +123,18 @@ struct Jar      { owner: Address, splits: Vec<Split>, locked: bool, paused: bool
 struct Limits   {
     bps_denom: u32, max_recipients: u32, max_message_len: u32, max_batch_tips: u32,
     max_jar_id_len: u32, min_jar_id_len: u32, max_fee_bps: u32,
+    max_allowed_tokens: u32, recipient_removal_delay_ledgers: u32, reference_len: u32,
 }
 struct JarInfo {
     owner: Address, splits: Vec<Split>, locked: bool, paused: bool,
-    min_tip_amount: Option<i128>, min_accepted_tip: i128,
+    min_tip_amount: Option<i128>, max_tip_amount: Option<i128>,
+    default_token_only: bool, min_accepted_tip: i128,
     tip_count: u64, total: i128, fee_bps: u32,
 }
 struct Recurring {
     supporter: Address, jar_id: String, amount: i128,
     period_ledgers: u32, message: String, next_due_ledger: u32,
 }
-struct Split          { to: Address, bps: u32 }
-struct Jar            { owner: Address, splits: Vec<Split> }
-struct Limits         { bps_denom: u32, max_recipients: u32, max_message_len: u32, max_batch_tips: u32 }
 struct TipRequest     { jar_id: String, amount: i128, message: String, reference: Option<BytesN<32>> }
 struct JarStats       { tip_count: u64, total: i128 }
 struct SupporterStats { tip_count: u64, total: i128 }
@@ -154,7 +156,7 @@ one belongs to a jar, the other to a `(jar, supporter)` pair.
 | `__constructor(admin, token)` | — | Deploy-time init. Stores the admin and USDC token address, and puts that token on the tip allowlist as its first entry. |
 | `create_jar(owner, jar_id, splits)` | `owner`, plus the [`registrar`](#glossary-registrar)'s co-signature over `(jar_id, owner)` while one is registered | Register a new jar. Fails if the slug is not a canonical `@`-prefixed `[a-z0-9_-]{3,32}` slug, already exists, or splits are invalid. Emits a `jar_crtd` event. See [the registrar gate](#the-jar-registrar-and-its-trust-model-178). |
 | `update_splits(jar_id, splits)` | jar `owner`, plus every current recipient whose share **decreases or is removed** when the jar is locked | Replace a jar's splits. Subject to the same validation as `create_jar`. On a locked jar the owner alone cannot cut a collaborator — see [`lock_splits`](#locking-a-jars-splits). Emits a `splits` event. |
-| `change_recipient(jar_id, old, new)` | `old` | Replace `old` with `new` in the jar's splits, keeping the same bps and position (#310). The owner is not needed, and it works on a locked jar (the lock is kept). Rejects a `new` already in the jar (`DuplicateRecipient`), the contract or token address (`InvalidRecipient`), and an `old` that is not a recipient (`NotRecipient`). Emits a `splits` event. |
+| `change_recipient(jar_id, old, new)` | `old` | Replace `old` with `new` in the jar's splits, keeping the same bps and position (#310). The owner is not needed, and it works on a locked jar (the lock is kept). Rejects a `new` already in the jar (`DuplicateRecipient`), the contract or token address (`InvalidRecipient`), and an `old` that is not a recipient (`NotRecipient`). If a pending [`request_recipient_removal`](#recovering-a-locked-jar-from-an-unreachable-recipient-239) names `old`, it is dropped and an `rm_cancel` event is published (#379). Emits a `splits` event. |
 | `lock_splits(jar_id)` | jar `owner` | Lock a jar so `update_splits` needs each reduced/removed recipient's consent. Emits a `lock` event with `JarLockEvent { version, locked: true }` data. |
 | `unlock_splits(jar_id)` | jar `owner` **and every current recipient** | Remove the lock. Consent mirrors a reduction: all recipients must sign, or the owner could disarm the lock and then cut shares. A recipient who cannot sign is removed with [`request_recipient_removal`](#recovering-a-locked-jar-from-an-unreachable-recipient-239) instead. Emits a `lock` event with `JarLockEvent { version, locked: false }` data. |
 | `request_recipient_removal(jar_id, recipient)` | jar `owner` | Announce that `recipient`, who cannot sign, is to be removed after `RECIPIENT_REMOVAL_DELAY_LEDGERS` (120 960 ledgers, about 7 days) (#239). Rejects a non-recipient (`NotRecipient`) and the only recipient (`SoleRecipient`). One request per jar; a new one replaces it and restarts the delay. Emits `rm_req`. |
@@ -219,13 +221,10 @@ one belongs to a jar, the other to a `(jar, supporter)` pair.
 | `is_paused() -> bool` | — | Whether tipping is currently paused. Reads instance storage. |
 | `upgrade(new_wasm_hash)` | contract `admin` | Replace the running contract Wasm while keeping the address and all stored state. Emits an `upgrade` event carrying the previous and new hashes. |
 | `migrate()` | contract `admin` | Bring stored state up to this build's schema after an `upgrade` (#325). Runs once per schema version and emits a `migrate` event; a call with nothing to do changes nothing. |
-| `get_limits() -> Limits` | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`. Reads no storage. |
-| `get_limits() -> Limits` | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_jar_id_len`. Reads no storage. |
-| `get_limits() -> Limits` | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`. Reads no storage. |
-| `get_limits() -> Limits` | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`. Reads no storage. |
+| `get_limits() -> Limits` | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`, `max_allowed_tokens`, `recipient_removal_delay_ledgers`, `reference_len`. Reads no storage. |
 | `version() -> u32` | — | Which interface shape this deployment speaks. Reads no storage. See [detecting the interface version](#detecting-the-interface-version). |
 | `get_jar_stats(jar_id) -> JarStats` | — | A jar's on-chain tip count and total. Zeros for a jar nobody has tipped; `JarNotFound` if the slug is free. |
-| `get_jar_info(jar_id) -> JarInfo` | — | Everything a tip page needs in one call (#319): `owner`, `splits`, `locked`, `paused`, `min_tip_amount`, `min_accepted_tip`, `tip_count`, `total` and the current `fee_bps`. The same values as `get_jar`, `get_min_tip_amount`, `get_min_accepted_tip`, `get_jar_stats` and `get_fee_bps`; `JarNotFound` if the slug is free. |
+| `get_jar_info(jar_id) -> JarInfo` | — | Everything a tip page needs in one call (#319, #376): `owner`, `splits`, `locked`, `paused`, `min_tip_amount`, `max_tip_amount`, `default_token_only`, `min_accepted_tip`, `tip_count`, `total` and the current `fee_bps`. The same values as `get_jar`, `get_min_tip_amount`, `get_max_tip_amount`, `get_jar_tokens_default_only`, `get_min_accepted_tip`, `get_jar_stats` and `get_fee_bps`; `JarNotFound` if the slug is free. |
 | `get_supporter_stats(jar_id, supporter) -> SupporterStats` | — | One address's tip count and total against one jar. Zeros for an address that has never tipped it; `JarNotFound` if the slug is free. |
 | `is_token_allowed(token) -> bool` | — | Whether the admin has put `token` on the tip allowlist. The default token is always allowed. |
 | `get_allowed_tokens() -> Vec<Address>` | — | Every allowed token, default first (#321). The list holds at most 10 tokens (`MAX_ALLOWED_TOKENS`); `allow_token` beyond that is rejected with `TooManyAllowedTokens`. |
@@ -290,8 +289,7 @@ treated as the jar's normal owner and can use the owner-authorized functions.
 | `get_min_accepted_tip(jar_id) -> i128` | — | `JarNotFound` | The smallest tip this jar accepts: the larger of the truncation floor and the configured minimum. See [the smallest amount a jar accepts](#the-smallest-amount-a-jar-accepts-86). |
 | `get_token() -> Address` | — | `NotInitialized` | The USDC token address tips settle in. Reads instance storage; `NotInitialized` if the deploy-time token is absent. |
 | `get_admin() -> Address` | — | `NotInitialized` | The contract admin recorded at deploy time. Reads instance storage; `NotInitialized` if the deploy-time admin is absent. |
-| `get_limits() -> Limits` | — | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`. Reads no storage. |
-| `get_limits() -> Limits` | — | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`. Reads no storage. |
+| `get_limits() -> Limits` | — | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`, `max_allowed_tokens`, `recipient_removal_delay_ledgers`, `reference_len`. Reads no storage. |
 
 Two ordering notes that are easy to get wrong:
 
@@ -354,17 +352,20 @@ own number, the splits editor hardcoded the twenty recipient limit, the
 onboarding form hardcoded 64 for the jar id — and changing a bound here
 silently desynchronised the stack.
 
-`get_limits` returns all seven:
+`get_limits` returns all ten:
 
 ```rust
 Limits {
     bps_denom: 10_000,       // BPS_DENOM — the denominator every `bps` is a share of
     max_recipients: 20,      // MAX_RECIPIENTS — most recipients in one jar
     max_message_len: 280,    // MAX_MESSAGE_LEN — longest tip message, in UTF-8 bytes
-    max_batch_tips: 10,      // MAX_BATCH_TIPS — most jars one `tip_many` call may tip
+    max_batch_tips: 8,       // MAX_BATCH_TIPS — most jars one `tip_many` call may tip
     max_jar_id_len: 33,      // MAX_JAR_SLUG_LEN + 1 — longest canonical jar id ("@" + 32)
     min_jar_id_len: 4,       // MIN_JAR_SLUG_LEN + 1 — shortest canonical jar id ("@" + 3)
     max_fee_bps: 500,        // MAX_FEE_BPS — highest fee `set_fee_bps` accepts
+    max_allowed_tokens: 10,  // MAX_ALLOWED_TOKENS — most tokens the allowlist may hold
+    recipient_removal_delay_ledgers: 120_960, // RECIPIENT_REMOVAL_DELAY_LEDGERS — ledgers before a removal is executable
+    reference_len: 32,       // REFERENCE_LEN — size in bytes of a client reference
 }
 ```
 
@@ -435,18 +436,19 @@ would fail separately, or filters them out first.
 
 The batch is bounded by `MAX_BATCH_TIPS` (see
 [reading the contract's limits](#reading-the-contracts-limits)) and that bound is
-a typed error, not a budget abort: each entry can fan out to `MAX_RECIPIENTS`
-transfers, so an unbounded batch would eventually exhaust the transaction's
-budget and fail with an opaque wasm trap. `MAX_BATCH_TIPS * MAX_RECIPIENTS`
-keeps the worst case at 200 transfers, the same order of magnitude as a single
-maximum-size jar. Exceeding the bound is `BatchTooLarge`; an empty batch is
-`BatchEmpty`.
+a typed error, not a network abort: each entry can fan out to `MAX_RECIPIENTS`
+transfers, so an unbounded batch would eventually exceed the network's
+per-transaction limits and fail with an opaque wasm trap or a rejected
+footprint. `MAX_BATCH_TIPS * MAX_RECIPIENTS` keeps the worst case at 160
+transfers — 179 written ledger entries, inside the network's 200-entry cap (see
+[the worst-case budget](#worst-case-batch-budget-378)). Exceeding the bound is
+`BatchTooLarge`; an empty batch is `BatchEmpty`.
 
 ### Preparing and debugging a batch
 
 Before asking the supporter to sign a batch:
 
-1. Read `get_limits().max_batch_tips`; submit between 1 and that number of entries (currently at most 10).
+1. Read `get_limits().max_batch_tips`; submit between 1 and that number of entries (currently at most 8).
 2. Check `is_paused()` and, when a non-default `token` is supplied, check `is_token_allowed(token)`. One token applies to the whole batch.
 3. For each entry, check `jar_exists(jar_id)`, `is_jar_paused(jar_id)`, the amount, and the message length against `get_limits().max_message_len` (280 bytes).
 4. Call `preview_tip(jar_id, from, amount)` for every entry to catch per-jar minimum, split, and arithmetic failures. Each entry is settled like a standalone tip and incurs its own protocol fee.
@@ -1016,7 +1018,7 @@ changes. Do not bump it for an internal refactor, a new storage key, or a doc
 edit — none of those are visible to a consumer, and a version that changes when
 nothing observable did is a version consumers stop trusting.
 
-This build ships `version() == 14`. Every bump since `version()` was added:
+This build ships `version() == 18`. Every bump since `version()` was added:
 
 | Version | What it added or changed | Changelog |
 |---------|--------------------------|--------|
@@ -1035,6 +1037,9 @@ This build ships `version() == 14`. Every bump since `version()` was added:
 | 13 | Recurring schedules are bound to the jar they were created for, with the new `JarChanged` error (48). No function signature changed. | #222 |
 | 14 | A protocol fee the payee cannot receive is escrowed for them (`Held(payee, token)`, collected with `withdraw_held`) instead of failing the tip, and the new `fee_held` event records it. No new error codes. | #226 |
 | 15 | `allow_token` and the constructor reject an address that is not a Stellar Asset Contract with the new `InvalidToken` error (49). It was merged with the number 44, which collided with `NotAuthorized`; it is appended as 49 instead. No function signature changed. | #363 |
+| 16 | `withdraw_held_to` takes a `token`, and its `wd_to` event (`HeldWithdrawnToEvent`) carries the token the balance was held in, so held balances in a disallowed token stay withdrawable. No new error codes. | #382 |
+| 17 | `get_jar_info` reports the jar's maximum tip (`max_tip_amount`) and whether it accepts only the default token (`default_token_only`), alongside the existing fields, so a tip page renders from one call. No function signature changed. | #376 |
+| 18 | `get_limits` reports the allowlist size (`max_allowed_tokens`), the recipient-removal delay (`recipient_removal_delay_ledgers`) and the client reference size (`reference_len`), alongside the existing bounds, so clients stop hardcoding them. The `Limits` map gains three keys; no function signature changed. | #377 |
 
 `CHANGELOG.md` has the full entry for each change.
 
@@ -1071,6 +1076,17 @@ The contract replaces that address in place, preserving its basis-point share,
 position, and the jar's lock. The new address must not already be a recipient
 and must be a valid account address. Read the jar before and after the call to
 confirm the split changed as intended.
+
+**Pending removals.** If the owner had announced the removal of `old` with
+`request_recipient_removal`, that request cannot survive the change — it is only
+executable while the jar's splits still equal the ones it snapshotted, and the
+change rewrites them. Rather than leave the announcement dangling in storage
+(where `execute_recipient_removal` would reject it as `RemovalNotRequested`
+while `cancel_recipient_removal` still accepted `old` as its canceller), the
+contract drops the request and publishes `rm_cancel` naming `old` and the
+cancelling caller. A removal that names a *different* recipient is unaffected
+and stays pending. Announce the removal again if `new` still needs to be
+removed (#379).
 
 ### Leave a jar
 
@@ -1349,9 +1365,43 @@ split asks for twenty approvals in one transaction.
 
 **Why the cap is twenty.** `MAX_RECIPIENTS` is a compile-time bound on the
 fan-out of one tip. Without it a single tip could issue an unbounded number of
-transfers. `tip_many` multiplies the bound by `MAX_BATCH_TIPS` (10), so the
-worst case for one batch is 200 transfers (see
+transfers. `tip_many` multiplies the bound by `MAX_BATCH_TIPS` (8), so the
+worst case for one batch is 160 transfers (see
 [tipping many jars at once](#tipping-many-jars-at-once-84)).
+
+### Worst-case batch budget (#378)
+
+`tip_many` accepts up to `MAX_BATCH_TIPS` (8) jars, each with up to
+`MAX_RECIPIENTS` (20) recipients. A worst-case batch settles one tip per jar, so
+it writes one ledger entry per recipient whose share moves (a token balance, or
+a `Held` entry when the share is escrowed), plus the jar's totals entry and this
+supporter's totals entry per jar, plus the sender's balance and the two contract
+instances once — `recipients + 2 * jars + 3` writes, in both the paid and the
+escrowed branch of the payout.
+
+`tip_many_cost_budget_max_batch_with_full_jars` builds that batch (8 jars × 20
+recipients) and asserts the measured resources against Stellar's per-transaction
+limits. A batch the contract accepts but the network rejects is unusable, so the
+bound is set where the worst case still fits:
+
+| Measure | Worst-case batch (8 × 20) | Network limit (Protocol 30) |
+|---------|---------------------------|-----------------------------|
+| Read entries | 36 | 200 (`tx_max_disk_read_entries`) |
+| Write entries | 179 | 200 (`tx_max_write_ledger_entries`) |
+| Read bytes | ≈16 390 | 200 000 (`tx_max_disk_read_bytes`) |
+| Write bytes | ≈39 730 | 132 096 (`tx_max_write_bytes`) |
+| CPU instructions | ≈50 946 000 | 400 000 000 (`tx_max_instructions`) |
+| Memory bytes | ≈12 961 000 | 41 943 040 (`tx_memory_limit`, 40 MiB) |
+
+The write-entry count is the binding one: at the previous bound of 10 jars the
+worst case wrote 223 entries, over the 200-entry cap, so a full batch was
+accepted by the contract and then rejected by the network. `MAX_BATCH_TIPS` is
+now 8, which the test pins (#378). The byte, instruction and memory figures are
+the deltas the test prints (`cargo test tip_many_cost_budget -- --nocapture`).
+
+Limits read with `stellar network settings` on mainnet (ledger 65 799 107) and
+testnet (ledger 5 706 296), Protocol 30, Stellar CLI 30.0.1; both networks
+reported the same numbers. Confirm them again before quoting these.
 
 ### Figures
 

@@ -54,10 +54,29 @@ Protocol fees escrowed when the payee cannot receive them (#226).
 #### Interface v15
 Stellar Asset Contract validation and `InvalidToken` (#363).
 
+#### Interface v16
+`withdraw_held_to` takes a token, and its `wd_to` event carries the token the balance was held in (#382).
+
+#### Interface v17
+`get_jar_info` also reports the jar's maximum tip (`max_tip_amount`) and whether it accepts only the default token (`default_token_only`) (#376).
+
+#### Interface v18
+`get_limits` also reports the allowlist size (`max_allowed_tokens`), the recipient-removal delay (`recipient_removal_delay_ledgers`) and the client reference size (`reference_len`) (#377).
+
+### Added
+
+- `get_limits()` now also returns `max_allowed_tokens` (`MAX_ALLOWED_TOKENS`), `recipient_removal_delay_ledgers` (`RECIPIENT_REMOVAL_DELAY_LEDGERS`) and `reference_len` (`REFERENCE_LEN`), so clients stop hardcoding the allowlist cap, the removal delay and the reference width (#377).
+- `get_jar_info(jar_id)` now also returns the jar's maximum tip (`max_tip_amount`, `None` when unset) and whether the jar accepts only the default token (`default_token_only`), so a tip page renders from one call without offering amounts or tokens the contract would reject (#376).
+
+### Changed
+
+- `MAX_BATCH_TIPS` is lowered from 10 to 8 so a full `tip_many` fits Stellar's per-transaction limit on written ledger entries (200). A 10-jar × 20-recipient batch wrote 223 entries — over the cap — so the network rejected a batch the contract accepted; the 8-jar worst case writes 179. `get_limits().max_batch_tips` and `docs/CONTRACT.md` report the new bound (#378).
+
 ### Fixed
 
 - `allow_token` for an already-allowed token, and `disallow_token` for a token that is not allowed, are now silent no-ops instead of publishing `tk_allow` / `tk_dis` again (#385).
 - `transfer_jar_ownership` and `admin_recover_jar` now drop any pending recipient removal and publish `rm_cancel` when one existed, so the new owner never inherits a removal announced by the previous owner (#372).
+- `change_recipient` now drops a pending recipient removal that names the address being replaced and publishes `rm_cancel`, so no stale request is left behind. Previously `execute_recipient_removal` rejected it as `RemovalNotRequested` (the splits it snapshotted had changed) while `cancel_recipient_removal` still accepted the departed address as the canceller (#379).
 - `main` compiles again. Merges of #219–#239 left an unclosed brace in `collect_recurring`, a duplicate `DataKey::Held` variant, a duplicate `assign_jar_uid` helper (and `create_jar` calling it twice, burning two uids per jar), and an `Error` enum with `NotAuthorized` defined three times and `InvalidToken` sharing its number 44. `NotAuthorized` stays 44, as documented and pinned; `InvalidToken` is appended as **49**. `version()` is now `15`.
 - `create_jar`, `update_splits`, and `change_recipient` reject any allowlisted token as a recipient (not only the default token), preventing shares from being locked to a token contract address (#380).
 - `admin_recover_jar` refreshes the lifetimes of all existing per-jar entries (settings, stats, uid) alongside the jar (#381).

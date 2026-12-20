@@ -727,16 +727,25 @@ fn get_limits_matches_contract_constants() {
     assert_eq!(limits.max_jar_id_len, MAX_JAR_SLUG_LEN + 1);
     assert_eq!(limits.min_jar_id_len, MIN_JAR_SLUG_LEN + 1);
     assert_eq!(limits.max_fee_bps, MAX_FEE_BPS);
+    assert_eq!(limits.max_allowed_tokens, MAX_ALLOWED_TOKENS);
+    assert_eq!(
+        limits.recipient_removal_delay_ledgers,
+        RECIPIENT_REMOVAL_DELAY_LEDGERS
+    );
+    assert_eq!(limits.reference_len, REFERENCE_LEN as u32);
     assert_eq!(
         limits,
         Limits {
             bps_denom: 10_000,
             max_recipients: 20,
             max_message_len: 280,
-            max_batch_tips: 10,
+            max_batch_tips: 8,
             max_jar_id_len: 33,
             min_jar_id_len: 4,
             max_fee_bps: 500,
+            max_allowed_tokens: 10,
+            recipient_removal_delay_ledgers: 120_960,
+            reference_len: 32,
         },
         "the published limits are part of the public interface; changing one \
          means clients and docs/CONTRACT.md have to change with it"
@@ -1031,6 +1040,11 @@ fn get_jar_info_matches_the_individual_views() {
     assert_eq!(info.locked, jar.locked);
     assert_eq!(info.paused, client.is_jar_paused(&jar_id));
     assert_eq!(info.min_tip_amount, client.get_min_tip_amount(&jar_id));
+    assert_eq!(info.max_tip_amount, client.get_max_tip_amount(&jar_id));
+    assert_eq!(
+        info.default_token_only,
+        client.get_jar_tokens_default_only(&jar_id)
+    );
     assert_eq!(info.min_accepted_tip, client.get_min_accepted_tip(&jar_id));
     assert_eq!(info.tip_count, stats.tip_count);
     assert_eq!(info.total, stats.total);
@@ -1038,6 +1052,49 @@ fn get_jar_info_matches_the_individual_views() {
 
     let res = client.try_get_jar_info(&String::from_str(env, "@nope"));
     assert_contract_error(&res, Error::JarNotFound);
+}
+
+/// #376 — `get_jar_info` carries the jar's maximum tip and default-token-only
+/// policy, so a tip page renders from one call. Both are covered set and unset.
+#[test]
+fn get_jar_info_reports_max_tip_and_default_token_policy() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let jar_id = String::from_str(env, "@policy");
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![
+            env,
+            Split {
+                to: alice.clone(),
+                bps: 10000,
+            },
+        ],
+    );
+
+    // Unset: no maximum, and other tokens are allowed.
+    let info = client.get_jar_info(&jar_id);
+    assert_eq!(info.max_tip_amount, None);
+    assert!(!info.default_token_only);
+
+    // Set: both fields follow the jar's configuration.
+    client.set_max_tip_amount(&jar_id, &Some(500));
+    client.set_jar_tokens_default_only(&jar_id, &true);
+    let info = client.get_jar_info(&jar_id);
+    assert_eq!(info.max_tip_amount, Some(500));
+    assert!(info.default_token_only);
+
+    // Cleared: the view drops back to the unset values.
+    client.set_max_tip_amount(&jar_id, &None);
+    client.set_jar_tokens_default_only(&jar_id, &false);
+    let info = client.get_jar_info(&jar_id);
+    assert_eq!(info.max_tip_amount, None);
+    assert!(!info.default_token_only);
 }
 // ---------------------------------------------------------------------------
 // #167 — per-jar running tip totals

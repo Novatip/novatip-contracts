@@ -34,11 +34,15 @@ const MAX_RECIPIENTS: u32 = 20;
 ///
 /// Each entry pays up to `MAX_RECIPIENTS` recipients, so the batch fan-out is
 /// `MAX_BATCH_TIPS * MAX_RECIPIENTS` token transfers plus one `tip` event per
-/// jar, all inside one transaction's budget. 10 keeps the worst case at 200
-/// transfers, in the same order of magnitude as a single maximum-size jar; a
-/// larger batch would abort on budget rather than on a typed error, which is
-/// exactly the failure this bound exists to convert into a named one.
-const MAX_BATCH_TIPS: u32 = 10;
+/// jar, all inside one transaction. The binding limit is not the wasm budget
+/// but the network's cap on written ledger entries: a worst-case batch writes
+/// one entry per recipient whose share moves (a balance, or a `Held` entry when
+/// it is escrowed) plus two per jar (the jar totals and this supporter's
+/// totals), for `recipients + 2 * jars + 3` writes. 8 jars keep that at 179
+/// writes, inside the 200-entry cap (`tx_max_write_ledger_entries`); 10 jars
+/// wrote 223 and were accepted here only to be rejected by the network, which
+/// is exactly the failure this bound exists to convert into a named one (#378).
+const MAX_BATCH_TIPS: u32 = 8;
 /// Most tokens the allowlist may hold, the default token included (#321).
 /// Bounds the `Vec` that `get_allowed_tokens` returns.
 const MAX_ALLOWED_TOKENS: u32 = 10;
@@ -174,7 +178,7 @@ impl Lifetime {
 ///
 /// This is a per-contract number for client feature detection. It complements
 /// the per-event schema version proposed in #83 rather than replacing it.
-const INTERFACE_VERSION: u32 = 16;
+const INTERFACE_VERSION: u32 = 18;
 
 /// Storage schema this build expects. Bump it together with a new step in
 /// `migrate` whenever stored state needs transforming after an upgrade (#325).
@@ -253,6 +257,9 @@ pub struct Limits {
     pub max_jar_id_len: u32,
     pub min_jar_id_len: u32,
     pub max_fee_bps: u32,
+    pub max_allowed_tokens: u32,
+    pub recipient_removal_delay_ledgers: u32,
+    pub reference_len: u32,
 }
 
 /// Everything a tip page needs about one jar, in one simulation (#319).
@@ -264,6 +271,8 @@ pub struct JarInfo {
     pub locked: bool,
     pub paused: bool,
     pub min_tip_amount: Option<i128>,
+    pub max_tip_amount: Option<i128>,
+    pub default_token_only: bool,
     pub min_accepted_tip: i128,
     pub tip_count: u64,
     pub total: i128,
@@ -986,7 +995,8 @@ impl TipSplitter {
 
     /// Replace `old` with `new` in the jar's splits, keeping its bps and
     /// position (#310). Authorized by `old` only, so it works on a locked jar
-    /// and without the owner; the lock is kept.
+    /// and without the owner; the lock is kept. If a pending recipient-removal
+    /// request names `old`, it is dropped and `rm_cancel` is published (#379).
     pub fn change_recipient(env: Env, jar_id: String, old: Address, new: Address) {
         old.require_auth();
         let jar = Self::load_jar(&env, &jar_id);
@@ -1018,6 +1028,34 @@ impl TipSplitter {
                 paused: jar.paused,
             },
         );
+
+        // Replacing a recipient changes the splits, which voids a pending
+        // removal: `execute_recipient_removal` only runs while the jar's splits
+        // still equal the snapshot the request stored. When the announcement
+        // named `old` — the address now leaving — drop it and publish
+        // `rm_cancel`, rather than leave a stale entry that
+        // `execute_recipient_removal` rejects with `RemovalNotRequested` while
+        // `cancel_recipient_removal` still accepts `old` (#379). `old` is the
+        // named recipient, so it could already cancel the request, and it is
+        // signing this call.
+        let removal_key = DataKey::PendingRemoval(jar_id.clone());
+        if let Some(pending) = env
+            .storage()
+            .persistent()
+            .get::<_, PendingRemoval>(&removal_key)
+        {
+            if pending.recipient == old {
+                env.storage().persistent().remove(&removal_key);
+                env.events().publish(
+                    (symbol_short!("rm_cancel"), jar_id.clone()),
+                    RemovalCancelledEvent {
+                        version: 1,
+                        recipient: pending.recipient,
+                        caller: old.clone(),
+                    },
+                );
+            }
+        }
 
         env.events().publish(
             (symbol_short!("splits"), jar_id),
@@ -3002,8 +3040,9 @@ impl TipSplitter {
         })
     }
 
-    /// `get_jar`, `get_min_tip_amount`, `get_min_accepted_tip`,
-    /// `get_jar_stats` and `get_fee_bps` in one call (#319). Fails with
+    /// `get_jar`, `get_min_tip_amount`, `get_max_tip_amount`,
+    /// `get_jar_tokens_default_only`, `get_min_accepted_tip`,
+    /// `get_jar_stats` and `get_fee_bps` in one call (#319, #376). Fails with
     /// `JarNotFound` for an unknown slug, like `get_jar`.
     pub fn get_jar_info(env: Env, jar_id: String) -> JarInfo {
         let jar = Self::get_jar(env.clone(), jar_id.clone());
@@ -3014,6 +3053,8 @@ impl TipSplitter {
             locked: jar.locked,
             paused: jar.paused,
             min_tip_amount: Self::get_min_tip_amount(env.clone(), jar_id.clone()),
+            max_tip_amount: Self::get_max_tip_amount(env.clone(), jar_id.clone()),
+            default_token_only: Self::get_jar_tokens_default_only(env.clone(), jar_id.clone()),
             min_accepted_tip: Self::get_min_accepted_tip(env.clone(), jar_id),
             tip_count: stats.tip_count,
             total: stats.total,
@@ -3095,6 +3136,9 @@ impl TipSplitter {
             max_jar_id_len: MAX_JAR_SLUG_LEN + 1,
             min_jar_id_len: MIN_JAR_SLUG_LEN + 1,
             max_fee_bps: MAX_FEE_BPS,
+            max_allowed_tokens: MAX_ALLOWED_TOKENS,
+            recipient_removal_delay_ledgers: RECIPIENT_REMOVAL_DELAY_LEDGERS,
+            reference_len: REFERENCE_LEN as u32,
         }
     }
 
@@ -3764,7 +3808,7 @@ pub mod examples {
     //! let n: u32 = client.get_split_count(&jar_id);
     //! let exists: bool = client.jar_exists(&jar_id);
     //! let listed: bool = client.is_recipient(&jar_id, &bob);
-    //! let info = client.get_jar_info(&jar_id);           // owner, splits, limits and totals in one call
+    //! let info = client.get_jar_info(&jar_id);           // owner, splits, bounds, token policy and totals in one call
     //! ```
     //!
     //! `preview_split(jar_id, amount)` returns one share per recipient, in split
