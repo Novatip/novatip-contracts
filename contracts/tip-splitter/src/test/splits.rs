@@ -1577,3 +1577,75 @@ fn removal_cancel_with_nothing_pending_fails() {
     assert!(events_for(env, &s.contract, symbol_short!("rm_cancel")).is_empty());
     assert_eq!(result, Err(Ok(Error::RemovalNotRequested.into())));
 }
+
+
+#[test]
+fn create_jar_rejects_allowlisted_non_default_token_recipient() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let other = env
+        .register_stellar_asset_contract_v2(Address::generate(env))
+        .address();
+    client.allow_token(&other);
+
+    let res = client.try_create_jar(
+        &owner,
+        &String::from_str(env, "@bad-token-recipient"),
+        &vec![env, Split { to: other, bps: 10_000 }],
+    );
+    assert_contract_error(&res, Error::InvalidRecipient);
+}
+
+#[test]
+fn update_splits_rejects_allowlisted_non_default_token_recipient() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let jar_id = String::from_str(env, "@upd-token-recipient");
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![env, Split { to: alice, bps: 10_000 }],
+    );
+
+    let other = env
+        .register_stellar_asset_contract_v2(Address::generate(env))
+        .address();
+    client.allow_token(&other);
+
+    let res = client.try_update_splits(
+        &jar_id,
+        &vec![env, Split { to: other, bps: 10_000 }],
+    );
+    assert_contract_error(&res, Error::InvalidRecipient);
+}
+
+#[test]
+fn change_recipient_rejects_allowlisted_non_default_token_recipient() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let jar_id = String::from_str(env, "@chg-token-recipient");
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![env, Split { to: alice.clone(), bps: 10_000 }],
+    );
+
+    let other = env
+        .register_stellar_asset_contract_v2(Address::generate(env))
+        .address();
+    client.allow_token(&other);
+
+    let res = client.try_change_recipient(&jar_id, &alice, &other);
+    assert_contract_error(&res, Error::InvalidRecipient);
+}

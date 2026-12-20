@@ -182,15 +182,15 @@ fn withdraw_held_to_pays_another_address_and_records_both() {
     assert_eq!(client.get_held(&bob, &s.token), 30);
 
     assert_eq!(
-        client.try_withdraw_held_to(&bob, &s.contract),
+        client.try_withdraw_held_to(&bob, &s.token, &s.contract),
         Err(Ok(Error::InvalidRecipient.into()))
     );
     assert_eq!(
-        client.try_withdraw_held_to(&bob, &s.token),
+        client.try_withdraw_held_to(&bob, &s.token, &s.token),
         Err(Ok(Error::InvalidRecipient.into()))
     );
 
-    client.withdraw_held_to(&bob, &rescue);
+    client.withdraw_held_to(&bob, &s.token, &rescue);
     let expected_topics = vec![
         env,
         symbol_short!("wd_to").into_val(env),
@@ -205,11 +205,96 @@ fn withdraw_held_to_pays_another_address_and_records_both() {
     assert_eq!(evs.len(), 1);
     let decoded: HeldWithdrawnToEvent =
         TryFromVal::try_from_val(env, &evs[0].2).expect("wd_to event data shape");
+    assert_eq!(decoded.version, 2);
     assert_eq!(decoded.amount, 30);
     assert_eq!(decoded.to, rescue);
+    assert_eq!(decoded.token, s.token);
     assert_eq!(token.balance(&rescue), 30);
     assert_eq!(client.get_held(&bob, &s.token), 0);
-    assert!(client.try_withdraw_held_to(&bob, &rescue).is_err());
+    assert!(client.try_withdraw_held_to(&bob, &s.token, &rescue).is_err());
+}
+
+#[test]
+fn withdraw_held_works_after_token_is_disallowed() {
+    let s = setup_hostile();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let token = TestTokenClient::new(env, &s.token);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let bob = Address::generate(env);
+    let tipper = Address::generate(env);
+    token.mint(&tipper, &1_000);
+
+    let jar_id = String::from_str(env, "@disallow-held");
+    let other = env
+        .register_stellar_asset_contract_v2(Address::generate(env))
+        .address();
+    client.allow_token(&other);
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![
+            env,
+            Split { to: alice.clone(), bps: 7000 },
+            Split { to: bob.clone(), bps: 3000 },
+        ],
+    );
+
+    token.block(&bob);
+    client.tip(&tipper, &jar_id, &100, &String::from_str(env, "hi"));
+    assert_eq!(client.get_held(&bob, &s.token), 30);
+
+    // Withdrawing a held balance must not depend on allowlist state.
+    client.disallow_token(&other);
+    assert!(!client.is_token_allowed(&other));
+
+    token.unblock();
+    client.withdraw_held(&bob, &s.token);
+    assert_eq!(token.balance(&bob), 30);
+    assert_eq!(client.get_held(&bob, &s.token), 0);
+}
+
+#[test]
+fn withdraw_held_to_works_after_token_is_disallowed() {
+    let s = setup_hostile();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let token = TestTokenClient::new(env, &s.token);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let bob = Address::generate(env);
+    let tipper = Address::generate(env);
+    let rescue = Address::generate(env);
+    token.mint(&tipper, &1_000);
+
+    let jar_id = String::from_str(env, "@disallow-held-to");
+    let other = env
+        .register_stellar_asset_contract_v2(Address::generate(env))
+        .address();
+    client.allow_token(&other);
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![
+            env,
+            Split { to: alice.clone(), bps: 7000 },
+            Split { to: bob.clone(), bps: 3000 },
+        ],
+    );
+
+    token.block(&bob);
+    client.tip(&tipper, &jar_id, &100, &String::from_str(env, "hi"));
+    assert_eq!(client.get_held(&bob, &s.token), 30);
+
+    client.disallow_token(&other);
+    assert!(!client.is_token_allowed(&other));
+
+    client.withdraw_held_to(&bob, &s.token, &rescue);
+    assert_eq!(token.balance(&rescue), 30);
+    assert_eq!(client.get_held(&bob, &s.token), 0);
 }
 
 #[test]

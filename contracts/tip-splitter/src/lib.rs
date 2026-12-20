@@ -174,7 +174,7 @@ impl Lifetime {
 ///
 /// This is a per-contract number for client feature detection. It complements
 /// the per-event schema version proposed in #83 rather than replacing it.
-const INTERFACE_VERSION: u32 = 15;
+const INTERFACE_VERSION: u32 = 16;
 
 /// Storage schema this build expects. Bump it together with a new step in
 /// `migrate` whenever stored state needs transforming after an upgrade (#325).
@@ -567,6 +567,7 @@ pub struct HeldWithdrawnToEvent {
     pub version: u32,
     pub amount: i128,
     pub to: Address,
+    pub token: Address,
 }
 
 #[contracttype]
@@ -1378,6 +1379,7 @@ impl TipSplitter {
                 paused: jar.paused,
             },
         );
+        Self::extend_jar_entries_ttl(&env, &jar_id);
 
         // A pending removal is an announcement by the previous owner. It does
         // not carry over to the new owner, so drop it and notify watchers that
@@ -1565,18 +1567,25 @@ impl TipSplitter {
         let jar = Self::load_jar(&env, &jar_id);
         jar.owner.require_auth();
 
-        // Check if new id is already in use
         let new_key = DataKey::Jar(new_jar_id.clone());
         if env.storage().persistent().has(&new_key) {
             panic_with_error!(&env, Error::JarIdInUse);
         }
 
-        // A rename claims a slug exactly like `create_jar` does, so it passes
-        // the same anti-squatting gate: the registrar co-signs the
-        // `(new_jar_id, owner)` pair while one is set (#224).
         if let Some(registrar) = Self::get_registrar(env.clone()) {
             registrar.require_auth_for_args((new_jar_id.clone(), jar.owner.clone()).into_val(&env));
         }
+
+        let pending_key = DataKey::PendingRemoval(jar_id.clone());
+        let pending = env
+            .storage()
+            .persistent()
+            .get::<_, PendingRemoval>(&pending_key);
+
+        Self::store_jar(&env, &new_jar_id, &jar);
+        env.storage()
+            .persistent()
+            .remove(&DataKey::Jar(jar_id.clone()));
 
         // Copy the jar entry to the new slug first so the uid and stats
         // moves below operate on a live jar.
@@ -1587,7 +1596,7 @@ impl TipSplitter {
         // is moved to the new slug. The Jar key itself is removed last.
         for key in Self::per_jar_keys(&env, &jar_id).iter() {
             let new_key = match key {
-                DataKey::Jar(_) => DataKey::Jar(new_jar_id.clone()),
+                DataKey::Jar(_) => continue,
                 DataKey::Stats(_) => DataKey::Stats(new_jar_id.clone()),
                 DataKey::MinTip(_) => DataKey::MinTip(new_jar_id.clone()),
                 DataKey::MaxTip(_) => DataKey::MaxTip(new_jar_id.clone()),
@@ -1600,7 +1609,6 @@ impl TipSplitter {
                 _ => continue,
             };
             match key {
-                DataKey::Jar(_) => env.storage().persistent().remove(&key),
                 DataKey::JarUid(_) => Self::move_key::<u128>(&env, &key, &new_key),
                 DataKey::Stats(_) => Self::move_key::<JarStats>(&env, &key, &new_key),
                 DataKey::MinTip(_) | DataKey::MaxTip(_) => {
@@ -1609,6 +1617,17 @@ impl TipSplitter {
                 DataKey::DefaultTokenOnly(_) => Self::move_key::<bool>(&env, &key, &new_key),
                 _ => {}
             }
+        }
+
+        if let Some(pending) = pending {
+            env.events().publish(
+                (symbol_short!("rm_cancel"), jar_id.clone()),
+                RemovalCancelledEvent {
+                    version: 1,
+                    recipient: pending.recipient,
+                    caller: jar.owner.clone(),
+                },
+            );
         }
 
         env.events().publish(
@@ -2457,27 +2476,27 @@ impl TipSplitter {
 
     /// Like `withdraw_held`, but pays `to` (#311), for a recipient account
     /// that can no longer receive the token. Authorized by `recipient`. Pays
-    /// only the balance held in the default token.
-    pub fn withdraw_held_to(env: Env, recipient: Address, to: Address) {
+    /// the balance held in `token`; disallowing a token never blocks withdrawals.
+    pub fn withdraw_held_to(env: Env, recipient: Address, token: Address, to: Address) {
         recipient.require_auth();
         let contract_addr = env.current_contract_address();
-        let token_addr: Address = Self::get_token(env.clone());
         Self::require_valid_payee(&env, &to);
-        let held_key = DataKey::Held(recipient.clone(), token_addr.clone());
+        let held_key = DataKey::Held(recipient.clone(), token.clone());
         let held: i128 = env.storage().persistent().get(&held_key).unwrap_or(0);
         if held <= 0 {
             panic_with_error!(&env, Error::NothingHeld);
         }
 
         env.storage().persistent().remove(&held_key);
-        token::Client::new(&env, &token_addr).transfer(&contract_addr, &to, &held);
+        token::Client::new(&env, &token).transfer(&contract_addr, &to, &held);
 
         env.events().publish(
             (symbol_short!("wd_to"), recipient),
             HeldWithdrawnToEvent {
-                version: 1,
+                version: 2,
                 amount: held,
                 to,
+                token,
             },
         );
     }
@@ -3196,11 +3215,13 @@ impl TipSplitter {
 
     /// Reject the contract itself or any allowed token as a payee.
     fn require_valid_payee(env: &Env, addr: &Address) {
-        if *addr == env.current_contract_address()
-            || env.storage().instance().has(&DataKey::AllowedToken(addr.clone()))
-        {
+        if Self::is_forbidden_recipient(env, addr) {
             panic_with_error!(env, Error::InvalidRecipient);
         }
+    }
+
+    fn is_forbidden_recipient(env: &Env, addr: &Address) -> bool {
+        *addr == env.current_contract_address() || Self::is_token_allowed(env.clone(), addr.clone())
     }
 
     /// Remove `who` from `splits`, giving their bps to the last remaining entry.
@@ -3254,6 +3275,16 @@ impl TipSplitter {
                 DataKey::JarUid(jar_id.clone()),
             ],
         )
+    }
+
+    fn extend_jar_entries_ttl(env: &Env, jar_id: &String) {
+        for key in Self::per_jar_keys(env, jar_id).iter() {
+            if env.storage().persistent().has(&key) {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+            }
+        }
     }
 
     /// Load a jar or fail with `JarNotFound`, extending the jar and its minimum

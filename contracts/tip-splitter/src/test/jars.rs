@@ -685,6 +685,73 @@ fn rename_jar_rejects_non_canonical_new_id() {
 }
 
 #[test]
+fn rename_jar_cancels_pending_removal_and_emits_event() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let bob = Address::generate(env);
+    let jar_id = String::from_str(env, "@rename-rm");
+    let new_id = String::from_str(env, "@rename-rm-new");
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![
+            env,
+            Split { to: alice.clone(), bps: 7000 },
+            Split { to: bob.clone(), bps: 3000 },
+        ],
+    );
+    client.request_recipient_removal(&jar_id, &bob);
+    assert!(client.get_pending_recipient_removal(&jar_id).is_some());
+
+    client.rename_jar(&jar_id, &new_id);
+
+    assert!(client.try_get_jar(&jar_id).is_err());
+    assert!(client.get_pending_recipient_removal(&new_id).is_none());
+
+    let cancel_topics = vec![
+        env,
+        symbol_short!("rm_cancel").into_val(env),
+        jar_id.into_val(env),
+    ];
+    let cancels: std::vec::Vec<_> = env
+        .events()
+        .all()
+        .iter()
+        .filter(|e| e.0 == s.contract && e.1 == cancel_topics)
+        .collect();
+    assert_eq!(cancels.len(), 1);
+    let decoded: RemovalCancelledEvent =
+        TryFromVal::try_from_val(env, &cancels[0].2).expect("rm_cancel event data shape");
+    assert_eq!(decoded.recipient, bob);
+    assert_eq!(decoded.caller, owner);
+}
+
+#[test]
+fn rename_jar_without_pending_removal_still_works() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let jar_id = String::from_str(env, "@rename-clean");
+    let new_id = String::from_str(env, "@rename-clean-new");
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![env, Split { to: alice.clone(), bps: 10_000 }],
+    );
+
+    client.rename_jar(&jar_id, &new_id);
+    assert!(client.jar_exists(&new_id));
+    assert!(!client.jar_exists(&jar_id));
+}
+
+#[test]
 fn set_min_tip_amount_sets_and_reads_minimum() {
     let s = setup();
     let env = &s.env;

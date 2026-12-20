@@ -59,6 +59,85 @@ fn admin_recover_jar_reassigns_owner_and_emits_a_distinct_event() {
 }
 
 #[test]
+fn admin_recover_jar_refreshes_per_jar_entry_ttls() {
+    use soroban_sdk::testutils::{storage::Persistent as _, Ledger as _};
+
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let bob = Address::generate(env);
+    let new_owner = Address::generate(env);
+    let jar_id = String::from_str(env, "@recover-ttl");
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &vec![
+            env,
+            Split { to: alice.clone(), bps: 7000 },
+            Split { to: bob.clone(), bps: 3000 },
+        ],
+    );
+    client.set_min_tip_amount(&jar_id, &Some(10));
+    client.set_max_tip_amount(&jar_id, &Some(1_000));
+    client.set_jar_tokens_default_only(&jar_id, &true);
+    // create stats entry
+    let token_client = soroban_sdk::token::Client::new(env, &s.token);
+    let token_admin = soroban_sdk::token::StellarAssetClient::new(env, &s.token);
+    let tipper = Address::generate(env);
+    token_admin.mint(&tipper, &100);
+    client.tip(&tipper, &jar_id, &100, &String::from_str(env, "hi"));
+
+    let max = env.storage().max_ttl();
+    env.as_contract(&s.contract, || {
+        env.storage().instance().extend_ttl(max, max);
+    });
+    let start = env.ledger().sequence();
+    let below = JAR_TTL_LEDGERS - JAR_TTL_THRESHOLD + 1;
+    env.ledger().set_sequence_number(start + below);
+
+    // Sanity: entries are near expiry before recovery.
+    let before = env.as_contract(&s.contract, || {
+        (
+            env.storage().persistent().get_ttl(&DataKey::Jar(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::MinTip(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::MaxTip(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::DefaultTokenOnly(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::Stats(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::JarUid(jar_id.clone())),
+        )
+    });
+    assert!(before.0 < JAR_TTL_LEDGERS);
+    assert!(before.1 < JAR_TTL_LEDGERS);
+    assert!(before.2 < JAR_TTL_LEDGERS);
+    assert!(before.3 < JAR_TTL_LEDGERS);
+    assert!(before.4 < JAR_TTL_LEDGERS);
+    assert!(before.5 < JAR_TTL_LEDGERS);
+
+    client.admin_recover_jar(&jar_id, &new_owner);
+
+    let after = env.as_contract(&s.contract, || {
+        (
+            env.storage().persistent().get_ttl(&DataKey::Jar(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::MinTip(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::MaxTip(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::DefaultTokenOnly(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::Stats(jar_id.clone())),
+            env.storage().persistent().get_ttl(&DataKey::JarUid(jar_id.clone())),
+        )
+    });
+    assert_eq!(after.0, JAR_TTL_LEDGERS);
+    assert_eq!(after.1, JAR_TTL_LEDGERS);
+    assert_eq!(after.2, JAR_TTL_LEDGERS);
+    assert_eq!(after.3, JAR_TTL_LEDGERS);
+    assert_eq!(after.4, JAR_TTL_LEDGERS);
+    assert_eq!(after.5, JAR_TTL_LEDGERS);
+}
+
+
+#[test]
 fn admin_recover_jar_rejects_non_admin_without_changing_owner() {
     let s = setup();
     let env = &s.env;
