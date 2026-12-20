@@ -75,6 +75,12 @@ set -a; source .env; set +a
 ./scripts/pause-contract.sh  # pause, resume or inspect contract tipping
 ./scripts/transfer-admin.sh  # hand admin control to a verified account
 ./scripts/check-events.sh    # verify events.sh covers every contract topic
+./scripts/tip-many.sh        # send one batch of tips
+./scripts/jar-info.sh        # inspect a jar and held balances
+./scripts/events.sh          # inspect contract events
+./scripts/update-splits.sh   # replace a jar's recipient splits
+./scripts/trustline.sh       # create or inspect a token trustline
+./scripts/verify-deployment.sh # compare a deployment with this checkout
 ```
 
 | Script | Needs | Notes |
