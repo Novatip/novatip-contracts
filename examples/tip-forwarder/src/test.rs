@@ -102,6 +102,26 @@ fn forwarded_tip_pays_the_preview_amounts() {
 }
 
 #[test]
+fn paused_jar_rejects_forwarded_tip_without_moving_funds() {
+    let s = setup();
+    let env = &s.env;
+    let alice = Address::generate(env);
+    create_jar(&s, "@paused", &[(alice.clone(), 10_000)]);
+    let splitter = TipSplitterClient::new(env, &s.splitter);
+    let jar = String::from_str(env, "@paused");
+    splitter.set_jar_paused(&jar, &true);
+    let message = String::from_str(env, "paused");
+    mock_owner_auth(&s, "forward_tip", "@paused", 100, &message);
+    assert!(TipForwarderClient::new(env, &s.forwarder)
+        .try_forward_tip(&jar, &100, &message)
+        .is_err());
+    let token = token::Client::new(env, &s.token);
+    assert_eq!(token.balance(&alice), 0);
+    assert_eq!(token.balance(&s.forwarder), 1_000);
+    assert_eq!(splitter.get_jar_stats(&jar).total, 0);
+}
+
+#[test]
 fn naive_authorization_fails_once_a_protocol_fee_is_set() {
     let s = setup();
     let env = &s.env;

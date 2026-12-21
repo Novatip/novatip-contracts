@@ -428,3 +428,38 @@ fn fee_recipient_set_clear_and_self_transfer_rule() {
         Err(Ok(Error::InvalidRecipient.into()))
     );
 }
+
+#[test]
+fn fee_recipient_changes_direct_subsequent_fees() {
+    let s = setup();
+    let env = &s.env;
+    let client = TipSplitterClient::new(env, &s.contract);
+    let token = token::Client::new(env, &s.token);
+    let (jar, alice, bob, tipper) = fee_jar(&s, "@fee-sequence", 3_000);
+    let first = Address::generate(env);
+    let second = Address::generate(env);
+    client.set_fee_bps(&100);
+
+    for (configured, payee) in [
+        (Some(first.clone()), first.clone()),
+        (Some(second.clone()), second.clone()),
+        (None, s.admin.clone()),
+    ] {
+        client.set_fee_recipient(&configured);
+        let events = events_for(env, &s.contract, symbol_short!("fee_rcpt"));
+        assert_eq!(events.len(), 1);
+        let event: FeeRecipientEvent = TryFromVal::try_from_val(env, &events[0].1).unwrap();
+        assert_eq!(event.recipient, configured);
+        assert_eq!(event.admin, s.admin);
+        assert_eq!(client.get_fee_recipient(), payee);
+        client.tip(&tipper, &jar, &1_000, &String::from_str(env, "fee step"));
+    }
+
+    assert_eq!(token.balance(&first), 10);
+    assert_eq!(token.balance(&second), 10);
+    assert_eq!(token.balance(&s.admin), 10);
+    assert_eq!(token.balance(&alice), 2_079);
+    assert_eq!(token.balance(&bob), 891);
+    assert_eq!(token.balance(&tipper), 0);
+    assert_eq!(10 + 10 + 10 + 2_079 + 891, 3_000);
+}

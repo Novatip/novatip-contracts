@@ -125,7 +125,7 @@ struct Jar      { owner: Address, splits: Vec<Split>, locked: bool, paused: bool
 struct Limits   {
     bps_denom: u32, max_recipients: u32, max_message_len: u32, max_batch_tips: u32,
     max_jar_id_len: u32, min_jar_id_len: u32, max_fee_bps: u32,
-    max_allowed_tokens: u32, recipient_removal_delay_ledgers: u32, reference_len: u32,
+    max_allowed_tokens: u32, recipient_remove_delay_ledgers: u32, reference_len: u32,
 }
 struct JarInfo {
     owner: Address, splits: Vec<Split>, locked: bool, paused: bool,
@@ -226,7 +226,7 @@ one belongs to a jar, the other to a `(jar, supporter)` pair.
 | `is_paused() -> bool` | — | Whether tipping is currently paused. Reads instance storage. |
 | `upgrade(new_wasm_hash)` | contract `admin` | Replace the running contract Wasm while keeping the address and all stored state. Emits an `upgrade` event carrying the previous and new hashes. |
 | `migrate()` | contract `admin` | Bring stored state up to this build's schema after an `upgrade` (#325). Runs once per schema version and emits a `migrate` event; a call with nothing to do changes nothing. |
-| `get_limits() -> Limits` | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`, `max_allowed_tokens`, `recipient_removal_delay_ledgers`, `reference_len`. Reads no storage. |
+| `get_limits() -> Limits` | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`, `max_allowed_tokens`, `recipient_remove_delay_ledgers`, `reference_len`. Reads no storage. |
 | `version() -> u32` | — | Which interface shape this deployment speaks. Reads no storage. See [detecting the interface version](#detecting-the-interface-version). |
 | `get_jar_stats(jar_id) -> JarStats` | — | A jar's on-chain tip count and total. Zeros for a jar nobody has tipped; `JarNotFound` if the slug is free. |
 | `get_jar_info(jar_id) -> JarInfo` | — | Everything a tip page needs in one call (#319, #376): `owner`, `splits`, `locked`, `paused`, `min_tip_amount`, `max_tip_amount`, `default_token_only`, `min_accepted_tip`, `tip_count`, `total` and the current `fee_bps`. The same values as `get_jar`, `get_min_tip_amount`, `get_max_tip_amount`, `get_jar_tokens_default_only`, `get_min_accepted_tip`, `get_jar_stats` and `get_fee_bps`; `JarNotFound` if the slug is free. |
@@ -315,7 +315,7 @@ new owner is the jar's normal owner and can use every owner-authorized function.
 | `get_min_accepted_tip(jar_id) -> i128` | — | `JarNotFound` | The smallest tip this jar accepts: the larger of the truncation floor and the configured minimum. See [the smallest amount a jar accepts](#the-smallest-amount-a-jar-accepts-86). |
 | `get_token() -> Address` | — | `NotInitialized` | The USDC token address tips settle in. Reads instance storage; `NotInitialized` if the deploy-time token is absent. |
 | `get_admin() -> Address` | — | `NotInitialized` | The contract admin recorded at deploy time. Reads instance storage; `NotInitialized` if the deploy-time admin is absent. |
-| `get_limits() -> Limits` | — | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`, `max_allowed_tokens`, `recipient_removal_delay_ledgers`, `reference_len`. Reads no storage. |
+| `get_limits() -> Limits` | — | — | The bounds this contract enforces: `bps_denom`, `max_recipients`, `max_message_len`, `max_batch_tips`, `max_jar_id_len`, `min_jar_id_len`, `max_fee_bps`, `max_allowed_tokens`, `recipient_remove_delay_ledgers`, `reference_len`. Reads no storage. |
 
 Two ordering notes that are easy to get wrong:
 
@@ -390,7 +390,7 @@ Limits {
     min_jar_id_len: 4,       // MIN_JAR_SLUG_LEN + 1 — shortest canonical jar id ("@" + 3)
     max_fee_bps: 500,        // MAX_FEE_BPS — highest fee `set_fee_bps` accepts
     max_allowed_tokens: 10,  // MAX_ALLOWED_TOKENS — most tokens the allowlist may hold
-    recipient_removal_delay_ledgers: 120_960, // RECIPIENT_REMOVAL_DELAY_LEDGERS — ledgers before a removal is executable
+    recipient_remove_delay_ledgers: 120_960, // RECIPIENT_REMOVAL_DELAY_LEDGERS — ledgers before a removal is executable
     reference_len: 32,       // REFERENCE_LEN — size in bytes of a client reference
 }
 ```
@@ -1066,7 +1066,7 @@ This build ships `version() == 17`. Every bump since `version()` was added:
 | 15 | `allow_token` and the constructor reject an address that is not a Stellar Asset Contract with the new `InvalidToken` error (49). It was merged with the number 44, which collided with `NotAuthorized`; it is appended as 49 instead. No function signature changed. | #363 |
 | 16 | `withdraw_held_to` takes a `token`, and its `wd_to` event (`HeldWithdrawnToEvent`) carries the token the balance was held in, so held balances in a disallowed token stay withdrawable. No new error codes. | #382 |
 | 17 | `get_jar_info` reports the jar's maximum tip (`max_tip_amount`) and whether it accepts only the default token (`default_token_only`), alongside the existing fields, so a tip page renders from one call. No function signature changed. | #376 |
-| 18 | `get_limits` reports the allowlist size (`max_allowed_tokens`), the recipient-removal delay (`recipient_removal_delay_ledgers`) and the client reference size (`reference_len`), alongside the existing bounds, so clients stop hardcoding them. The `Limits` map gains three keys; no function signature changed. | #377 |
+| 18 | `get_limits` reports the allowlist size (`max_allowed_tokens`), the recipient-removal delay (`recipient_remove_delay_ledgers`) and the client reference size (`reference_len`), alongside the existing bounds, so clients stop hardcoding them. The `Limits` map gains three keys; no function signature changed. | #377 |
 | 17 | Replaces `admin_recover_jar` with the delayed, cancellable two-step flow: `request_jar_recovery`, `cancel_jar_recovery`, `get_pending_jar_recovery` and `execute_jar_recovery`, the `recov_req` / `recov_can` events, and the appended `RecoveryNotReady` error (50). `RemovalNotRequested` (46) is also raised by the recovery flow. | #371 |
 
 `CHANGELOG.md` has the full entry for each change.

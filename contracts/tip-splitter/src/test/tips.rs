@@ -1755,8 +1755,13 @@ fn tip_cost_budget_1_recipient() {
 /// Measured figures (`env.cost_estimate()`):
 /// - CPU instructions: ~50,946,000
 /// - Memory bytes:     ~12,961,000
-/// - Read entries:     36 (one per jar above the per-tip baseline, from the jar
-///                          uid added in #222/#225)
+/// - Read entries:     36 observed, with a 44-entry regression ceiling.
+///   The ceiling budgets 4 shared entries (splitter instance, token instance,
+///   sender balance and sender supporter record) plus 5 for each of 8 jars:
+///   jar, uid, jar stats, minimum tip configuration and recipient-related
+///   reads. The current path reuses some entries, so its measured count is
+///   lower. Keeping the per-tip allowance explicit catches growth before the
+///   network's 200-entry limit is reached.
 /// - Write entries:    179 (160 recipient balances or `Held` entries + 8 jar
 ///                          totals + 8 supporter totals + sender balance
 ///                          + token instance + contract instance)
@@ -1826,6 +1831,13 @@ fn tip_many_cost_budget_max_batch_with_full_jars() {
     assert!(
         res.read_entries <= NET_MAX_READ_ENTRIES,
         "worst-case tip_many read entries exceed the network limit: {} > {NET_MAX_READ_ENTRIES}",
+        res.read_entries
+    );
+    const SHARED_READ_ENTRIES: u32 = 4;
+    const MAX_READ_ENTRIES_PER_TIP: u32 = 5;
+    assert!(
+        res.read_entries <= SHARED_READ_ENTRIES + MAX_BATCH_TIPS * MAX_READ_ENTRIES_PER_TIP,
+        "tip_many read entries grew beyond the five-per-tip budget: {}",
         res.read_entries
     );
     assert!(
