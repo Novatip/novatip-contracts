@@ -39,6 +39,31 @@ Disallowing a token only stops new tips in that token. Funds already held for a
 recipient in that token remain withdrawable with `withdraw_held` or
 `withdraw_held_to`; the allowlist is not consulted on withdrawal.
 
+### Restricting a jar to the default token
+
+A jar owner who can only off-ramp the default token can decline other
+allowlisted assets for that jar. The owner signs this call; the contract
+admin's allowlist remains unchanged:
+
+```bash
+stellar contract invoke --id "$CONTRACT_ID" --network testnet --source "$OWNER" -- \
+  set_jar_tokens_default_only --jar_id '@myjar' --default_only true
+```
+
+Pass `false` to accept other allowlisted tokens again. Check the setting
+with `get_jar_tokens_default_only` or the `default_token_only` field of
+`get_jar_info`. A tip page should use that field to offer only the default
+token. If a supporter still calls `tip_in_token` with another token, the
+call fails before any transfer. The Stellar CLI prints the contract code as:
+
+```json
+{ "error": { "contract": 43 } }
+```
+
+The code is `NonDefaultToken` (43); Soroban host diagnostics may also render it
+as `Error(Contract, #43)`. A tip page should map code 43 to a message such "This jar accepts only the default token" and offer the asset
+returned by `get_token()` instead. A default-token `tip` still works.
+
 ### The minimum tip, and the decision recorded here
 
 `set_min_tip_amount` stores a raw `i128` with no unit. Issue #170 asked for a

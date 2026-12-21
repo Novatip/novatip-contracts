@@ -18,7 +18,7 @@
 | `leave_jar(jar_id, recipient)` | `recipient` | Remove `recipient` from the jar's splits. Their share is added to the last remaining entry so the splits still sum to 10 000. Rejected with `SoleRecipient` (only entry) or `NotRecipient` (not in the jar). Emits a `splits` event. |
 | `set_min_tip_amount(jar_id, min_amount)` | jar `owner` | Set or clear an optional minimum tip amount for a jar. `min_amount` must be strictly positive (`> 0`) or `None` to clear. Emits a `min_tip` event. |
 | `set_max_tip_amount(jar_id, max_amount)` | jar `owner` | Set or clear an optional maximum tip amount for a jar (#323). `max_amount` must be positive and no lower than the jar's minimum (`InvalidMaximumAmount`), or `None` to clear. Tips in the default token and previews above it are rejected with `AboveMaxTipAmount`. Emits a `max_tip` event with `MaxTipEvent { version, amount }` data. |
-| `set_jar_tokens_default_only(jar_id, default_only)` | jar `owner` | Make `tip_in_token` accept only the default token for this jar (#313); other tokens fail with `NonDefaultToken`. `false` clears the flag. The flag survives `rename_jar` and `transfer_jar_ownership`. |
+| `set_jar_tokens_default_only(jar_id, default_only)` | jar `owner` | Make `tip_in_token` accept only the default token for this jar (#313); other tokens fail with `NonDefaultToken`. `false` clears the flag. The flag survives `rename_jar` and `transfer_jar_ownership`. See [restricting a jar to the default token](tokens.md#restricting-a-jar-to-the-default-token). |
 | `get_jar_tokens_default_only(jar_id) -> bool` | — | Whether the jar accepts only the default token. `false` when unset. |
 | `get_max_tip_amount(jar_id) -> Option<i128>` | — | Read a jar's optional maximum tip amount. Panics with `JarNotFound` if the slug is free. |
 | `transfer_jar_ownership(jar_id, new_owner)` | current jar `owner` and `new_owner` | Hand control of a jar to `new_owner`. The exact `(jar_id, new_owner)` pair must be signed by both parties; a transfer to the current owner is rejected. Splits are unchanged. Emits a `jar_xfer` event carrying both owners. |
@@ -326,6 +326,70 @@ Before asking the supporter to sign a batch:
 3. For each entry, check `jar_exists(jar_id)`, `is_jar_paused(jar_id)`, the amount, and the message length against `get_limits().max_message_len` (280 bytes).
 4. Call `preview_tip(jar_id, from, amount)` for every entry to catch per-jar minimum, split, and arithmetic failures. Each entry is settled like a standalone tip and incurs its own protocol fee.
 5. Simulate the exact complete `tip_many` call with the intended sender, token, amounts, and messages before requesting authorization. Per-entry previews do not validate the combined call's authorization or total available balance.
+
+For a deployment that includes `tip_many`, simulate the **whole** call on
+testnet with the source, token, jar IDs, amounts, messages and references
+you intend to submit. First check the call itself with `stellar contract invoke --send=no`.
+It returns the simulated function result, without submitting a transaction:
+
+```bash
+CONTRACT_ID=<current-testnet-tip-splitter-id>
+SOURCE=<funded-testnet-identity>
+TOKEN=<allowed-testnet-token-contract-id>
+TIPS='[{"jar_id":"@alice","amount":"1000000","message":"thanks","reference":null},{"jar_id":"@bob","amount":"1000000","message":"thanks","reference":null}]'
+
+stellar contract invoke --id "$CONTRACT_ID" --network testnet \
+  --source "$SOURCE" --send=no -- \
+  tip_many --from "$(stellar keys address "$SOURCE")" \
+  --tips "$TIPS" --token "$TOKEN"
+```
+
+To inspect the resource declaration, build the unsigned envelope and
+simulate it. Neither command sends a transaction:
+
+```bash
+stellar contract invoke --id "$CONTRACT_ID" --network testnet \
+  --source "$SOURCE" --build-only -- \
+  tip_many --from "$(stellar keys address "$SOURCE")" \
+  --tips "$TIPS" --token "$TOKEN" >batch.xdr
+stellar tx simulate --network testnet --source "$SOURCE" batch.xdr >simulated.xdr
+stellar xdr decode --type TransactionEnvelope --output json-formatted \
+  simulated.xdr >simulated.json
+jq '.. | objects | select(has("footprint") and has("instructions"))' \
+  simulated.json
+```
+
+In the decoded `SorobanResources`, `instructions` is the transaction's
+declared CPU budget; `disk_read_bytes` and `write_bytes` are the declared
+byte budgets. Count the keys in `footprint.read_only` and
+`footprint.read_write` to see how many ledger entries are touched and
+written. Inspect the actual JSON names if your CLI version renders XDR
+fields differently. A read/write key is also read during execution; compare
+the total footprint and written count with the network's caps. The values
+include the whole call, its token transfers and authorization. Individual
+`preview_tip` costs cannot be added to estimate this footprint.
+
+Fetch the current settings on each network you intend to use:
+
+```bash
+stellar network settings --network testnet --output json-formatted
+stellar network settings --network mainnet --rpc-url "$MAINNET_RPC_URL" \
+  --output json-formatted
+```
+
+The [worst-case budget](resources.md#worst-case-batch-budget-378) records the limits
+observed at Protocol 30, including 200 written entries, 200,000 disk-read
+bytes, 132,096 written bytes and 400,000,000 instructions. Network settings
+can change, so use the live values before a mainnet submission. Simulation
+does not enforce every submission limit; leave headroom for resource margins
+and the signed transaction size. If the complete batch is close to or over
+any limit, split it into smaller `tip_many` calls and simulate each
+resulting call. Every part must stay below `get_limits().max_batch_tips`.
+Each smaller call is atomic on its own; a successful first call stays
+settled if a later call fails.
+
+The testnet contract ID shown in this repository's README predates
+`tip_many`. Use a current testnet deployment for these commands.
 
 If a batch simulation fails, the contract error does not identify which entry failed. Simulate entries individually, or divide the batch into smaller subsets, using the same sender and token; remove or correct the rejected entry, then simulate the complete batch again. Because execution is all-or-nothing, no entry succeeds until the full batch succeeds.
 

@@ -30,6 +30,7 @@ The reference has moved to the [documentation index](README.md).
 - <a id="reading-tip-totals"></a>[reading tip totals](stats.md#reading-tip-totals)
 - <a id="what-it-costs-per-tip"></a>[what it costs per tip](stats.md#what-it-costs-per-tip)
 - <a id="tipping-in-another-token"></a>[tipping in another token](tokens.md#tipping-in-another-token)
+- <a id="restricting-a-jar-to-the-default-token"></a>[restricting a jar to the default token](tokens.md#restricting-a-jar-to-the-default-token)
 - <a id="the-minimum-tip-and-the-decision-recorded-here"></a>[the minimum tip and the decision recorded here](tokens.md#the-minimum-tip-and-the-decision-recorded-here)
 - <a id="the-post-tip-hook-176"></a>[the post tip hook 176](hooks.md#the-post-tip-hook-176)
 - <a id="the-interface-a-hook-must-implement"></a>[the interface a hook must implement](hooks.md#the-interface-a-hook-must-implement)
