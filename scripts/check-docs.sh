@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Check that docs/CONTRACT.md's function and error tables match the built
+# Check that docs/functions.md's function and error tables match the built
 # contract.
 #
 # Builds the contract, extracts every public function and every error variant
@@ -29,7 +29,7 @@ command -v jq >/dev/null 2>&1 || {
   exit 1
 }
 
-DOC="docs/CONTRACT.md"
+DOC="docs/functions.md"
 [ -f "${DOC}" ] || { echo "error: ${DOC} not found" >&2; exit 1; }
 TROUBLESHOOTING="docs/ERROR_TROUBLESHOOTING.md"
 [ -f "${TROUBLESHOOTING}" ] || { echo "error: ${TROUBLESHOOTING} not found" >&2; exit 1; }
@@ -86,7 +86,7 @@ if [ -z "${SPEC_ERRORS}" ]; then
   exit 1
 fi
 
-# --- everything docs/CONTRACT.md claims ----------------------------------
+# --- everything docs/functions.md claims ----------------------------------
 
 DOC_FUNCS="$(awk '
   /^## Functions$/ { f = 1; next }
@@ -106,7 +106,7 @@ DOC_ERRORS="$(awk '
     code = row; sub(/^\| /, "", code); sub(/ .*/, "", code)
     name = row; sub(/^\| [0-9]+ \| `/, "", name); sub(/[` ].*/, "", name)
     print code " " name
-  }' "${DOC}" | sort -n)"
+  }' "docs/errors.md" | sort -n)"
 
 # --- compare ---------------------------------------------------------------
 

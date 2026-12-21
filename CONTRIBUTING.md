@@ -74,7 +74,7 @@ tagged and deployed.
 
 For a first change, keep the scope small and make the complete path from
 local branch to review visible. For example, a documentation-only change can
-clarify one contract behavior in `docs/CONTRACT.md`:
+clarify one contract behavior in `docs/README.md`:
 
 1. Fork this repository, clone your fork, and add the canonical repository as
    the `upstream` remote.

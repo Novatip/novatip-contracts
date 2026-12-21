@@ -14,7 +14,7 @@ separate repositories under the same organization.
 | `tip-splitter` | ✅ live on testnet (see [Network Deployments](#network-deployments)) | Receives a tip and splits it across recipients by basis points |
 | `supporter-badge` | planned | Non-transferable badge minted to supporters |
 
-See [`docs/CONTRACT.md`](./docs/CONTRACT.md) for the full `tip-splitter` interface.
+See [contract documentation](./docs/README.md) for the full `tip-splitter` interface.
 
 ## Quick start
 
@@ -172,12 +172,12 @@ created jar. The contract validates the 10,000-bps total when creating the jar.
 
 > **Testnet deployment is behind `main`.** Its deployed interface predates most
 > of the functions and event payloads documented in
-> [`docs/CONTRACT.md`](./docs/CONTRACT.md), including `version()` (calling
+> [contract documentation](./docs/README.md), including `version()` (calling
 > `version()` against the testnet contract fails because the function does not
 > exist on that deployment).
 >
 > Instead of relying on a static function count or missing-function list, compare
-> the live testnet contract with [`docs/CONTRACT.md`](./docs/CONTRACT.md) (or a
+> the live testnet contract with [contract documentation](./docs/README.md) (or a
 > local build's [`contracts/tip-splitter/interface.json`](./contracts/tip-splitter/interface.json))
 > directly:
 > ```bash

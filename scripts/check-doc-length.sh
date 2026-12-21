@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Verify the topic pages are present before checking contractspec doc comments.
+for doc in docs/README.md docs/functions.md docs/errors.md docs/events.md docs/escrow.md docs/recurring.md docs/admin.md docs/design/jar-discovery.md; do
+  [ -s "$doc" ] || { echo "error: missing or empty $doc" >&2; exit 1; }
+done
+
 # Soroban embeds each Rust doc comment in contractspecv0 and truncates
 # individual docs at 1024 bytes.
 LC_ALL=C awk '
