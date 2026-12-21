@@ -2011,9 +2011,10 @@ fn every_public_function_rejects_non_canonical_jar_ids_consistently() {
             jar_not_found!()
         );
         assert_eq!(
-            client.try_admin_recover_jar(&bad, &new_owner),
+            client.try_request_jar_recovery(&bad, &new_owner),
             jar_not_found!()
         );
+        assert_eq!(client.try_execute_jar_recovery(&bad), jar_not_found!());
         assert_eq!(client.try_delete_jar(&bad), jar_not_found!());
         assert_eq!(client.try_rename_jar(&bad, &valid_new), jar_not_found!());
         assert_eq!(
@@ -2253,7 +2254,7 @@ fn ownership_changes_reject_an_allowlisted_non_default_token() {
         Err(Ok(Error::InvalidRecipient.into()))
     );
     assert_eq!(
-        client.try_admin_recover_jar(&jar_id, &eurc),
+        client.try_request_jar_recovery(&jar_id, &eurc),
         Err(Ok(Error::InvalidRecipient.into()))
     );
     assert_eq!(client.get_jar(&jar_id).owner, owner);
@@ -2338,10 +2339,10 @@ fn transfer_jar_ownership_clears_pending_removal_and_emits_rm_cancel() {
     );
 }
 
-/// Same invariant for admin_recover_jar: a pending removal must be dropped
-/// when the admin reassigns the jar to a new owner.
+/// Same invariant for completed admin recovery: a pending removal must be
+/// dropped when the admin reassigns the jar to a new owner.
 #[test]
-fn admin_recover_jar_clears_pending_removal_and_emits_rm_cancel() {
+fn execute_jar_recovery_clears_pending_removal_and_emits_rm_cancel() {
     let s = setup();
     let env = &s.env;
     let client = TipSplitterClient::new(env, &s.contract);
@@ -2373,15 +2374,14 @@ fn admin_recover_jar_clears_pending_removal_and_emits_rm_cancel() {
     // Confirm a removal is pending.
     assert!(client.get_pending_recipient_removal(&jar_id).is_some());
 
-    // Admin recovers the jar to a new owner; the pending removal should vanish.
-    client.admin_recover_jar(&jar_id, &new_owner);
+    // Admin announces recovery and executes it after the delay; the pending
+    // recipient removal should vanish.
+    client.request_jar_recovery(&jar_id, &new_owner);
+    env.ledger()
+        .with_mut(|l| l.sequence_number += RECOVERY_DELAY_LEDGERS);
+    client.execute_jar_recovery(&jar_id);
 
-    assert!(
-        client.get_pending_recipient_removal(&jar_id).is_none(),
-        "pending removal must be cleared after admin_recover_jar"
-    );
-
-    // An rm_cancel event must have been published.
+    // An rm_cancel event must have been published by the execution.
     let cancel_topics = vec![
         env,
         symbol_short!("rm_cancel").into_val(env),
@@ -2396,16 +2396,22 @@ fn admin_recover_jar_clears_pending_removal_and_emits_rm_cancel() {
     assert_eq!(
         cancel_evs.len(),
         1,
-        "admin_recover_jar must publish exactly one rm_cancel event when a removal was pending"
+        "execute_jar_recovery must publish exactly one rm_cancel event when a removal was pending"
     );
     let cancel: RemovalCancelledEvent =
         TryFromVal::try_from_val(env, &cancel_evs[0].2).expect("rm_cancel event data shape");
     assert_eq!(cancel.recipient, bob);
     assert_eq!(cancel.caller, owner);
 
+    assert!(
+        client.get_pending_recipient_removal(&jar_id).is_none(),
+        "pending removal must be cleared after execute_jar_recovery"
+    );
+    assert_eq!(client.get_jar(&jar_id).owner, new_owner);
+    assert!(client.get_pending_jar_recovery(&jar_id).is_none());
+
     // Even after the removal delay, the new owner cannot execute the stale removal.
-    env.ledger()
-        .with_mut(|l| l.sequence_number += 120_960 + 1);
+    env.ledger().with_mut(|l| l.sequence_number += 120_960 + 1);
     assert_eq!(
         client.try_execute_recipient_removal(&jar_id),
         Err(Ok(Error::RemovalNotRequested.into()))

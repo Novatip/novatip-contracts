@@ -304,6 +304,26 @@
     }
   },
   {
+    "udt_struct_v0": {
+      "lib": "",
+      "name": "PendingRecovery",
+      "fields": [
+        {
+          "name": "new_owner",
+          "type_": "address"
+        },
+        {
+          "name": "previous_owner",
+          "type_": "address"
+        },
+        {
+          "name": "ready_ledger",
+          "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
     "udt_error_enum_v0": {
       "lib": "",
       "name": "Error",
@@ -503,6 +523,10 @@
         {
           "name": "InvalidToken",
           "value": 49
+        },
+        {
+          "name": "RecoveryNotReady",
+          "value": 50
         }
       ]
     }
@@ -618,6 +642,58 @@
       "fields": [
         {
           "name": "admin",
+          "type_": "address"
+        },
+        {
+          "name": "new_owner",
+          "type_": "address"
+        },
+        {
+          "name": "previous_owner",
+          "type_": "address"
+        },
+        {
+          "name": "version",
+          "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
+    "udt_struct_v0": {
+      "lib": "",
+      "name": "RecoveryRequestedEvent",
+      "fields": [
+        {
+          "name": "admin",
+          "type_": "address"
+        },
+        {
+          "name": "new_owner",
+          "type_": "address"
+        },
+        {
+          "name": "previous_owner",
+          "type_": "address"
+        },
+        {
+          "name": "ready_ledger",
+          "type_": "u32"
+        },
+        {
+          "name": "version",
+          "type_": "u32"
+        }
+      ]
+    }
+  },
+  {
+    "udt_struct_v0": {
+      "lib": "",
+      "name": "RecoveryCancelledEvent",
+      "fields": [
+        {
+          "name": "caller",
           "type_": "address"
         },
         {
@@ -1317,6 +1393,28 @@
   },
   {
     "function_v0": {
+      "name": "get_pending_recipient_removal",
+      "inputs": [
+        {
+          "name": "jar_id",
+          "type_": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "option": {
+            "value_type": {
+              "udt": {
+                "name": "PendingRemoval"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "function_v0": {
       "name": "execute_recipient_removal",
       "inputs": [
         {
@@ -1405,7 +1503,7 @@
   },
   {
     "function_v0": {
-      "name": "admin_recover_jar",
+      "name": "request_jar_recovery",
       "inputs": [
         {
           "name": "jar_id",
@@ -1414,6 +1512,56 @@
         {
           "name": "new_owner",
           "type_": "address"
+        }
+      ],
+      "outputs": []
+    }
+  },
+  {
+    "function_v0": {
+      "name": "cancel_jar_recovery",
+      "inputs": [
+        {
+          "name": "jar_id",
+          "type_": "string"
+        },
+        {
+          "name": "caller",
+          "type_": "address"
+        }
+      ],
+      "outputs": []
+    }
+  },
+  {
+    "function_v0": {
+      "name": "get_pending_jar_recovery",
+      "inputs": [
+        {
+          "name": "jar_id",
+          "type_": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "option": {
+            "value_type": {
+              "udt": {
+                "name": "PendingRecovery"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "function_v0": {
+      "name": "execute_jar_recovery",
+      "inputs": [
+        {
+          "name": "jar_id",
+          "type_": "string"
         }
       ],
       "outputs": []

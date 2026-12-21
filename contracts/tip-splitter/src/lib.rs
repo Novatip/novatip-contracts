@@ -179,6 +179,7 @@ impl Lifetime {
 /// This is a per-contract number for client feature detection. It complements
 /// the per-event schema version proposed in #83 rather than replacing it.
 const INTERFACE_VERSION: u32 = 18;
+const INTERFACE_VERSION: u32 = 17;
 
 /// Storage schema this build expects. Bump it together with a new step in
 /// `migrate` whenever stored state needs transforming after an upgrade (#325).
@@ -378,6 +379,9 @@ pub enum DataKey {
     /// Pending removal of an unreachable recipient from a jar (#239), keyed by
     /// the jar's public slug. Persistent; at most one per jar.
     PendingRemoval(String),
+    /// Pending admin recovery of a jar (#371), keyed by the jar's public slug.
+    /// Persistent; at most one per jar.
+    PendingRecovery(String),
 }
 
 /// A recipient removal announced by the jar owner (#239). It is only
@@ -395,6 +399,22 @@ pub struct PendingRemoval {
 /// it (#239): about seven days at 5 seconds per ledger. Long enough for a
 /// reachable recipient to notice the `rm_req` event and cancel.
 const RECIPIENT_REMOVAL_DELAY_LEDGERS: u32 = 120_960;
+
+/// A jar recovery announced by the admin (#371). It is only executable while
+/// the jar's owner is still `previous_owner`, so an ownership transfer in
+/// between voids it.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingRecovery {
+    pub previous_owner: Address,
+    pub new_owner: Address,
+    pub ready_ledger: u32,
+}
+
+/// Ledgers between announcing an admin jar recovery and being able to execute
+/// it (#371): the same ~7 day window as recipient removal, so the current
+/// owner can notice `recov_req` and cancel with `cancel_jar_recovery`.
+const RECOVERY_DELAY_LEDGERS: u32 = RECIPIENT_REMOVAL_DELAY_LEDGERS;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -458,7 +478,10 @@ pub enum Error {
     /// a no-op handoff. Appended, never renumbered.
     SameOwner = 45,
     /// `execute_recipient_removal` found no pending removal request for the
-    /// jar, or the jar's splits changed since the request was announced.
+    /// jar, or the jar's splits changed since the request was announced. Also
+    /// raised by `execute_jar_recovery` when no recovery is pending or the
+    /// jar's owner changed since the recovery was announced, and by
+    /// `cancel_jar_recovery` when no recovery is pending.
     RemovalNotRequested = 46,
     /// `execute_recipient_removal` was called before the announced delay
     /// (`RECIPIENT_REMOVAL_DELAY_LEDGERS`) elapsed.
@@ -469,6 +492,10 @@ pub enum Error {
     /// The allowlist or constructor was given an address that is not a
     /// Stellar Asset Contract. Appended, never renumbered.
     InvalidToken = 49,
+    /// `execute_jar_recovery` was called before the announced delay
+    /// (`RECOVERY_DELAY_LEDGERS`) elapsed. Appended, never renumbered.
+    /// (The Soroban error spec caps the enum at 50 cases, which this fills.)
+    RecoveryNotReady = 50,
 }
 
 #[contractclient(name = "TipHookClient")]
@@ -527,6 +554,27 @@ pub struct JarAdminRecoveredEvent {
     pub admin: Address,
     pub previous_owner: Address,
     pub new_owner: Address,
+}
+
+// Data published by `recov_req` (#371). Topics: `("recov_req", jar_id)`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryRequestedEvent {
+    pub version: u32,
+    pub admin: Address,
+    pub previous_owner: Address,
+    pub new_owner: Address,
+    pub ready_ledger: u32,
+}
+
+// Data published by `recov_can` (#371). Topics: `("recov_can", jar_id)`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryCancelledEvent {
+    pub version: u32,
+    pub previous_owner: Address,
+    pub new_owner: Address,
+    pub caller: Address,
 }
 
 #[contracttype]
@@ -1396,14 +1444,100 @@ impl TipSplitter {
         );
     }
 
-    /// Reassign a jar after its owner key is lost. This deliberately trusts
-    /// the contract admin; neither the old nor new owner needs to authorize.
-    pub fn admin_recover_jar(env: Env, jar_id: String, new_owner: Address) {
+    /// Announce the admin recovery of a jar whose owner key is lost (#371).
+    /// Admin only. The reassignment only becomes executable
+    /// `RECOVERY_DELAY_LEDGERS` after this call, the `recov_req` event
+    /// announces it, and the current owner (or the admin) can cancel with
+    /// `cancel_jar_recovery`. One request per jar; a new one replaces the old
+    /// and restarts the delay.
+    pub fn request_jar_recovery(env: Env, jar_id: String, new_owner: Address) {
         let admin = Self::require_admin(&env);
         let jar = Self::load_jar(&env, &jar_id);
         Self::require_valid_payee(&env, &new_owner);
         if new_owner == jar.owner {
             panic_with_error!(&env, Error::InvalidRecipient);
+        }
+        let ready_ledger = env
+            .ledger()
+            .sequence()
+            .saturating_add(RECOVERY_DELAY_LEDGERS);
+        let key = DataKey::PendingRecovery(jar_id.clone());
+        env.storage().persistent().set(
+            &key,
+            &PendingRecovery {
+                previous_owner: jar.owner.clone(),
+                new_owner: new_owner.clone(),
+                ready_ledger,
+            },
+        );
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, Lifetime::Jar.threshold(), Lifetime::Jar.extend_to());
+        env.events().publish(
+            (symbol_short!("recov_req"), jar_id),
+            RecoveryRequestedEvent {
+                version: 1,
+                admin,
+                previous_owner: jar.owner,
+                new_owner,
+                ready_ledger,
+            },
+        );
+    }
+
+    /// Cancel a pending jar recovery (#371). `caller` is the jar's current
+    /// owner, who vetoes it by signing, or the contract admin.
+    pub fn cancel_jar_recovery(env: Env, jar_id: String, caller: Address) {
+        let key = DataKey::PendingRecovery(jar_id.clone());
+        let pending: PendingRecovery = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::RemovalNotRequested));
+        let jar = Self::load_jar(&env, &jar_id);
+        let admin: Address = Self::get_admin(env.clone());
+        if caller != jar.owner && caller != admin {
+            panic_with_error!(&env, Error::NotAuthorized);
+        }
+        caller.require_auth();
+        env.storage().persistent().remove(&key);
+        env.events().publish(
+            (symbol_short!("recov_can"), jar_id),
+            RecoveryCancelledEvent {
+                version: 1,
+                previous_owner: pending.previous_owner,
+                new_owner: pending.new_owner,
+                caller,
+            },
+        );
+    }
+
+    /// Return the pending jar recovery, if one exists.
+    pub fn get_pending_jar_recovery(env: Env, jar_id: String) -> Option<PendingRecovery> {
+        Self::load_jar(&env, &jar_id);
+        env.storage()
+            .persistent()
+            .get(&DataKey::PendingRecovery(jar_id))
+    }
+
+    /// Execute an announced jar recovery once its delay has elapsed (#371).
+    /// Admin only. Fails with `RemovalNotRequested` if none is pending or the
+    /// jar's owner changed since the request, and `RecoveryNotReady` if the
+    /// delay has not passed. Splits and jar flags are preserved.
+    pub fn execute_jar_recovery(env: Env, jar_id: String) {
+        let admin = Self::require_admin(&env);
+        let jar = Self::load_jar(&env, &jar_id);
+        let key = DataKey::PendingRecovery(jar_id.clone());
+        let pending: PendingRecovery = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::RemovalNotRequested));
+        if jar.owner != pending.previous_owner {
+            panic_with_error!(&env, Error::RemovalNotRequested);
+        }
+        if env.ledger().sequence() < pending.ready_ledger {
+            panic_with_error!(&env, Error::RecoveryNotReady);
         }
 
         let previous_owner = jar.owner;
@@ -1411,13 +1545,14 @@ impl TipSplitter {
             &env,
             &jar_id,
             &Jar {
-                owner: new_owner.clone(),
+                owner: pending.new_owner.clone(),
                 splits: jar.splits,
                 locked: jar.locked,
                 paused: jar.paused,
             },
         );
         Self::extend_jar_entries_ttl(&env, &jar_id);
+        env.storage().persistent().remove(&key);
 
         // A pending removal is an announcement by the previous owner. It does
         // not carry over to the new owner, so drop it and notify watchers that
@@ -1445,7 +1580,7 @@ impl TipSplitter {
                 version: 1,
                 admin,
                 previous_owner,
-                new_owner,
+                new_owner: pending.new_owner,
             },
         );
     }
@@ -1643,6 +1778,7 @@ impl TipSplitter {
                     env.storage().persistent().remove(&key);
                     continue;
                 }
+                DataKey::PendingRecovery(_) => DataKey::PendingRecovery(new_jar_id.clone()),
                 DataKey::JarUid(_) => DataKey::JarUid(new_jar_id.clone()),
                 _ => continue,
             };
@@ -1653,6 +1789,9 @@ impl TipSplitter {
                     Self::move_key::<i128>(&env, &key, &new_key)
                 }
                 DataKey::DefaultTokenOnly(_) => Self::move_key::<bool>(&env, &key, &new_key),
+                DataKey::PendingRecovery(_) => {
+                    Self::move_key::<PendingRecovery>(&env, &key, &new_key)
+                }
                 _ => {}
             }
         }
@@ -3316,6 +3455,7 @@ impl TipSplitter {
                 DataKey::MaxTip(jar_id.clone()),
                 DataKey::DefaultTokenOnly(jar_id.clone()),
                 DataKey::PendingRemoval(jar_id.clone()),
+                DataKey::PendingRecovery(jar_id.clone()),
                 DataKey::JarUid(jar_id.clone()),
             ],
         )

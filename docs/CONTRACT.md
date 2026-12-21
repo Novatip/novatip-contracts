@@ -80,6 +80,8 @@ entries archive independently.
 | `WasmHash` | Instance | Successful `upgrade` | The next `upgrade` event | With the shared instance TTL | Restore the instance; absent history is reported as `previous_hash: None`. |
 | `MaxTip(jar_id)` | Persistent | `set_max_tip_amount`, clear, and `rename_jar` | Tip validation, previews and maximum-tip reads | Set/read and tip paths extend the entry | Restore to recover the cap; a never-set maximum is `None`. |
 | `PendingRemoval(jar_id)` | Persistent | `request_recipient_removal`; cleared by `cancel_recipient_removal`, `execute_recipient_removal`, `delete_jar`, `rename_jar` and `change_recipient` (when it replaces the named recipient) | `cancel_recipient_removal`, `execute_recipient_removal` | Extended when the request is written | Restore to recover the request; losing it only means the owner must announce it again. `rename_jar` drops it and emits `rm_cancel` for the old slug; `change_recipient` drops it the same way when it replaces the address the request names (#379). |
+| `PendingRemoval(jar_id)` | Persistent | `request_recipient_removal`; cleared by `cancel_recipient_removal`, `execute_recipient_removal`, `delete_jar` and `rename_jar` | `cancel_recipient_removal`, `execute_recipient_removal` | Extended when the request is written | Restore to recover the request; losing it only means the owner must announce it again. `rename_jar` drops it and emits `rm_cancel` for the old slug. |
+| `PendingRecovery(jar_id)` | Persistent | `request_jar_recovery`; cleared by `cancel_jar_recovery`, `execute_jar_recovery` and `delete_jar`; moved by `rename_jar` | `cancel_jar_recovery`, `execute_jar_recovery`, `get_pending_jar_recovery` | Extended when written and alongside the jar on execution | Restore to recover the request; losing it only means the admin must announce it again. |
 | `AllowedTokens` | Instance | `__constructor`, `allow_token`, `disallow_token` | `get_allowed_tokens` | With the shared instance TTL | Restore the instance; older deployments without the list fall back to the default token. |
 | `SchemaVersion` | Instance | `migrate` | `migrate` | With the shared instance TTL | Restore the instance; an absent version is treated as zero so migration can run. |
 
@@ -173,7 +175,10 @@ one belongs to a jar, the other to a `(jar, supporter)` pair.
 | `get_jar_tokens_default_only(jar_id) -> bool` | — | Whether the jar accepts only the default token. `false` when unset. |
 | `get_max_tip_amount(jar_id) -> Option<i128>` | — | Read a jar's optional maximum tip amount. Panics with `JarNotFound` if the slug is free. |
 | `transfer_jar_ownership(jar_id, new_owner)` | current jar `owner` and `new_owner` | Hand control of a jar to `new_owner`. The exact `(jar_id, new_owner)` pair must be signed by both parties; a transfer to the current owner is rejected. Splits are unchanged. Emits a `jar_xfer` event carrying both owners. |
-| `admin_recover_jar(jar_id, new_owner)` | contract admin | Reassign a jar whose owner key is lost. No owner signature is required; shares and jar flags are preserved. Emits `jar_recov`. |
+| `request_jar_recovery(jar_id, new_owner)` | contract admin | Announce that a jar whose owner key is lost is to be reassigned to `new_owner` after `RECOVERY_DELAY_LEDGERS` (120 960 ledgers, about 7 days) (#371). Rejects a new owner that is the current owner, the contract, or an allowed token (`InvalidRecipient`). One request per jar; a new one replaces it and restarts the delay. Emits `recov_req`. |
+| `cancel_jar_recovery(jar_id, caller)` | `caller`: the jar's current `owner` or the contract admin | Cancel a pending recovery (#371). `RemovalNotRequested` if none is pending, `NotAuthorized` for anyone else. The owner vetoes an admin recovery by signing. Emits `recov_can`. |
+| `get_pending_jar_recovery(jar_id) -> Option<PendingRecovery>` | — | Read the pending recovery (`previous_owner`, `new_owner`, `ready_ledger`); returns `None` when no recovery is pending. |
+| `execute_jar_recovery(jar_id)` | contract admin | Reassign the jar to the announced `new_owner` once the delay has passed (#371). `RemovalNotRequested` if none is pending or the jar's owner changed since the request; `RecoveryNotReady` if early. Preserves splits and jar flags, refreshes per-jar entry TTLs, and drops any pending recipient removal with `rm_cancel`. Emits `jar_recov`. |
 | `delete_jar(jar_id)` | current jar `owner`, plus **every current recipient** when the jar is locked (#223) | Delete a registered jar and free its slug so it can be recreated. Removes the jar, its stats, and any minimum-tip value for that slug. Emits a `jar_del` event with the jar id as a topic. |
 | `rename_jar(jar_id, new_jar_id)` | jar `owner`, plus the [`registrar`](#glossary-registrar)'s co-signature over `(new_jar_id, owner)` while one is registered (#224) | Move a jar, its stats and its minimum to a new slug. The old slug stops resolving immediately; `new_jar_id` must be free and pass the same length checks as `create_jar`. If a recipient-removal request is pending, it is dropped and a `rm_cancel` event is published for the old slug. Emits a `jar_rnm` event with the old jar id as a topic and `JarRenamedEvent { version, jar_id, new_jar_id }` data. |
 | `tip(from, jar_id, amount, message)` | `from` | Move `amount` USDC out of `from` and route it across the jar's recipients. A recipient who cannot receive the token has their share **escrowed in the contract** (see `get_held`/`withdraw_held`) instead of reverting the tip. Emits a `tip` event carrying the per-recipient breakdown. Rejects amounts below the jar's minimum with `BelowMinTipAmount`. |
@@ -250,19 +255,37 @@ written as raised only when every earlier check has passed.
 
 ### Admin recovery trust model
 
-admin_recover_jar is an intentionally exceptional admin power. It exists for
-the case where a jar owner has permanently lost the signing key. The contract
-admin alone authorizes the call; neither the previous owner nor new owner
-signs it. The call preserves the jar's recipients and flags, rejects an
-invalid new owner, and emits jar_recov with the admin, previous owner, and new
-owner so indexers and operators can audit the decision.
+Jar recovery is an intentionally exceptional admin power, used when a jar owner
+has permanently lost the signing key. It is a two-step, delayed flow modeled on
+locked-jar recipient removal (#371):
 
-This means the admin is a trusted recovery authority, not merely a deployment
-operator. A compromised or mistaken admin can redirect control of any jar,
-although this function does not directly transfer the jar's funds or rewrite
-its splits. Protect the admin key, verify recovery requests out of band, and
-monitor jar_recov events. Once recovery completes, the new owner must be
-treated as the jar's normal owner and can use the owner-authorized functions.
+1. `request_jar_recovery(jar_id, new_owner)` (contract admin only) validates the
+   new owner, stores `PendingRecovery { previous_owner, new_owner, ready_ledger }`,
+   and emits a versioned `recov_req` event. The delay is
+   `RECOVERY_DELAY_LEDGERS` (120 960 ledgers, about 7 days at 5 seconds per
+   ledger), the same window as recipient removal. A new request replaces the
+   pending one and restarts the delay.
+2. During the delay the jar's current owner can veto the recovery by signing
+   `cancel_jar_recovery(jar_id, caller)`; the admin can also withdraw the
+   request. Either way the pending request is removed and a versioned
+   `recov_can` event is emitted.
+3. `execute_jar_recovery(jar_id)` (contract admin only) reassigns the jar only
+   after the delay. It fails with `RemovalNotRequested` if no request is pending
+   or the jar's owner changed since the request (an ownership transfer voids
+   the announcement), and with `RecoveryNotReady` if called early. On success it
+   preserves the jar's splits and flags, refreshes the per-jar entry lifetimes,
+   drops any pending recipient removal with `rm_cancel` (#372), and emits the
+   versioned `jar_recov` event with the admin, previous owner, and new owner.
+
+Neither the previous owner nor the new owner signs the recovery itself, so the
+admin remains a trusted recovery authority, not merely a deployment operator. A
+compromised or mistaken admin can still redirect control of any jar after
+waiting out the delay; the owner's protection is the 120 960-ledger window to
+notice `recov_req` and cancel (or transfer ownership, which voids the request).
+Recovery does not directly transfer the jar's funds or rewrite its splits.
+Protect the admin key, verify recovery requests out of band, and monitor
+`recov_req`, `recov_can`, and `jar_recov` events. Once recovery completes, the
+new owner is the jar's normal owner and can use every owner-authorized function.
 
 | Function | Auth | Errors (in check order) | Description |
 |----------|------|-------------------------|-------------|
@@ -271,7 +294,10 @@ treated as the jar's normal owner and can use the owner-authorized functions.
 | `update_splits(jar_id, splits)` | jar `owner` | `JarNotFound` → `SplitsEmpty` → `TooManyRecipients` → `SplitOutOfRange` / `DuplicateRecipient` (per entry) → `SplitSumNot100Pct` | Replace a jar's splits. Subject to the same validation as `create_jar`. Emits a `splits` event. |
 | `set_min_tip_amount(jar_id, min_amount)` | jar `owner` | `JarNotFound` → `InvalidMinimumAmount` | Set or clear an optional minimum tip amount for a jar. `min_amount` must be strictly positive (`> 0`) or `None` to clear. Emits a `min_tip` event. |
 | `transfer_jar_ownership(jar_id, new_owner)` | current jar `owner` and `new_owner` | `JarNotFound` → `InvalidRecipient` (new owner is the contract itself or the token) → `SameOwner` (new owner is the current owner) | Hand control of a jar to `new_owner`. The exact `(jar_id, new_owner)` pair is signed by both owners. Splits are unchanged. Emits a `jar_xfer` event carrying both owners. |
-| `admin_recover_jar(jar_id, new_owner)` | contract admin | `JarNotFound` → `InvalidRecipient` (new owner is current owner, contract, or token) | Reassign a jar after owner-key loss. Preserves splits and flags; emits `jar_recov`. |
+| `request_jar_recovery(jar_id, new_owner)` | contract admin | `JarNotFound` → `InvalidRecipient` (new owner is current owner, contract, or allowed token) | Announce a jar recovery after owner-key loss. One pending request per jar; a new one restarts the delay. Preserves splits and flags; emits `recov_req`. |
+| `cancel_jar_recovery(jar_id, caller)` | jar's current `owner` or contract admin (`caller`) | `RemovalNotRequested` (no recovery pending) → `JarNotFound` → `NotAuthorized` | Cancel a pending recovery. Emits `recov_can`. |
+| `get_pending_jar_recovery(jar_id) -> Option<PendingRecovery>` | — | `JarNotFound` | Read the pending recovery, if any. |
+| `execute_jar_recovery(jar_id)` | contract admin | `JarNotFound` → `RemovalNotRequested` (no request pending or owner changed since the request) → `RecoveryNotReady` (delay not elapsed) | Reassign the jar after the delay. Preserves splits and flags, refreshes per-jar TTLs, drops a pending recipient removal with `rm_cancel`; emits `jar_recov`. |
 | `delete_jar(jar_id)` | current jar `owner`, plus every current recipient when the jar is locked | `JarNotFound` | Delete a registered jar and free its slug for reuse. Removes the jar, its stats, and the associated minimum-tip value. Emits a `jar_del` event with the jar id as a topic. |
 | `rename_jar(jar_id, new_jar_id)` | jar `owner` (+ registrar co-auth over `(new_jar_id, owner)` when set) | `InvalidJarId` (new id not a canonical `@`-prefixed `[a-z0-9_-]{3,32}` slug) → `JarNotFound` → `JarIdInUse` | Move a jar, its stats and its minimum to `new_jar_id`. The old id stops resolving once the move is complete. A pending recipient-removal request is dropped and emits `rm_cancel` for the old slug. Emits a `jar_rnm` event with the old jar id as a topic and `JarRenamedEvent { version, jar_id, new_jar_id }` data. |
 | `tip(from, jar_id, amount, message)` | `from` | `ContractPaused` → `NotInitialized` → `AmountZero` (amount = 0) / `AmountNegative` (amount < 0) → `MessageTooLong` → `JarNotFound` → `JarPaused` → `BelowMinTipAmount` → `AboveMaxTipAmount` → `SplitAmountTooSmall` (a share truncates to zero) / `AmountOverflow` (`amount * bps` overflows `i128`) → `InsufficientBalance` (checked against what the plan moves, fee included) | Transfer `amount` USDC from `from`, split across the jar's recipients. Emits a `tip` event carrying the per-recipient breakdown. Rejects amounts below the jar's minimum with `BelowMinTipAmount` and amounts that cannot pay every recipient with `SplitAmountTooSmall`; see [the smallest amount a jar accepts](#the-smallest-amount-a-jar-accepts-86). A failing token `transfer` reverts the whole call with the **token contract's own error**, not one of this contract's codes (e.g. an insufficient balance). |
@@ -1019,6 +1045,7 @@ edit — none of those are visible to a consumer, and a version that changes whe
 nothing observable did is a version consumers stop trusting.
 
 This build ships `version() == 18`. Every bump since `version()` was added:
+This build ships `version() == 17`. Every bump since `version()` was added:
 
 | Version | What it added or changed | Changelog |
 |---------|--------------------------|--------|
@@ -1040,6 +1067,7 @@ This build ships `version() == 18`. Every bump since `version()` was added:
 | 16 | `withdraw_held_to` takes a `token`, and its `wd_to` event (`HeldWithdrawnToEvent`) carries the token the balance was held in, so held balances in a disallowed token stay withdrawable. No new error codes. | #382 |
 | 17 | `get_jar_info` reports the jar's maximum tip (`max_tip_amount`) and whether it accepts only the default token (`default_token_only`), alongside the existing fields, so a tip page renders from one call. No function signature changed. | #376 |
 | 18 | `get_limits` reports the allowlist size (`max_allowed_tokens`), the recipient-removal delay (`recipient_removal_delay_ledgers`) and the client reference size (`reference_len`), alongside the existing bounds, so clients stop hardcoding them. The `Limits` map gains three keys; no function signature changed. | #377 |
+| 17 | Replaces `admin_recover_jar` with the delayed, cancellable two-step flow: `request_jar_recovery`, `cancel_jar_recovery`, `get_pending_jar_recovery` and `execute_jar_recovery`, the `recov_req` / `recov_can` events, and the appended `RecoveryNotReady` error (50). `RemovalNotRequested` (46) is also raised by the recovery flow. | #371 |
 
 `CHANGELOG.md` has the full entry for each change.
 
@@ -1063,6 +1091,7 @@ row to jump to the corresponding entry in `CHANGELOG.md`.
 | 13 | [Interface v13](../CHANGELOG.md#interface-v13) |
 | 14 | [Interface v14](../CHANGELOG.md#interface-v14) |
 | 15 | [Interface v15](../CHANGELOG.md#interface-v15) |
+| 17 | [Interface v17](../CHANGELOG.md#interface-v17) |
 
 ## Recipient operations
 
@@ -1515,6 +1544,9 @@ the same as a quiet contract.
 | `lock` | `(sym, jar_id)` | `JarLockEvent { version, locked }` (emitted by lock and unlock) |
 | `jar_pause` | `(sym, jar_id)` | `JarPausedEvent { version, paused }` |
 | `jar_xfer` | `(sym, jar_id)` | `JarTransferredEvent { version, previous_owner, new_owner }` |
+| `recov_req` | `(sym, jar_id)` | `RecoveryRequestedEvent { version, admin, previous_owner, new_owner, ready_ledger }` (delayed admin jar recovery requested, #371) |
+| `recov_can` | `(sym, jar_id)` | `RecoveryCancelledEvent { version, previous_owner, new_owner, caller }` (pending recovery cancelled by owner or admin, #371) |
+| `jar_recov` | `(sym, jar_id)` | `JarAdminRecoveredEvent { version, admin, previous_owner, new_owner }` (delayed admin jar recovery executed, #371) |
 | `jar_del` | `(sym, jar_id)` | `JarDeletedEvent { version, jar_id }` |
 | `jar_rnm` | `(sym, old jar_id)` | `JarRenamedEvent { version, jar_id, new_jar_id }` |
 | `fee_held` | `(sym, jar_id)` | `FeeHeldEvent { version, payee, token, amount }` (the protocol fee could not be paid and was escrowed, #226) |

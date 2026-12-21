@@ -71,8 +71,12 @@ Stellar Asset Contract validation and `InvalidToken` (#363).
 ### Changed
 
 - `MAX_BATCH_TIPS` is lowered from 10 to 8 so a full `tip_many` fits Stellar's per-transaction limit on written ledger entries (200). A 10-jar × 20-recipient batch wrote 223 entries — over the cap — so the network rejected a batch the contract accepted; the 8-jar worst case writes 179. `get_limits().max_batch_tips` and `docs/CONTRACT.md` report the new bound (#378).
+#### Interface v17
+Delayed, cancellable two-step admin jar recovery (#371).
 
 ### Fixed
+
+- Admin jar recovery is now a delayed, cancellable two-step flow (#371): `request_jar_recovery` (admin only) stores `PendingRecovery { previous_owner, new_owner, ready_ledger }` and emits `recov_req`; `cancel_jar_recovery(jar_id, caller)` lets the current owner veto by signing, or the admin withdraw, and emits `recov_can`; `execute_jar_recovery` (admin only) reassigns the jar only after 120 960 ledgers, fails with `RemovalNotRequested` if the owner changed in between, and with the appended error `RecoveryNotReady` (50) if called early, then emits `jar_recov`. `get_pending_jar_recovery` reads the pending request. `admin_recover_jar` is removed, and `version()` is now `17`.
 
 - `allow_token` for an already-allowed token, and `disallow_token` for a token that is not allowed, are now silent no-ops instead of publishing `tk_allow` / `tk_dis` again (#385).
 - `transfer_jar_ownership` and `admin_recover_jar` now drop any pending recipient removal and publish `rm_cancel` when one existed, so the new owner never inherits a removal announced by the previous owner (#372).

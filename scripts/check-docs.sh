@@ -33,7 +33,7 @@ DOC="docs/CONTRACT.md"
 [ -f "${DOC}" ] || { echo "error: ${DOC} not found" >&2; exit 1; }
 TROUBLESHOOTING="docs/ERROR_TROUBLESHOOTING.md"
 [ -f "${TROUBLESHOOTING}" ] || { echo "error: ${TROUBLESHOOTING} not found" >&2; exit 1; }
-for code in $(seq 1 49); do
+for code in $(seq 1 50); do
   grep -q "^| ${code} |" "${TROUBLESHOOTING}" || {
     echo "FAIL: error code ${code} is missing from ${TROUBLESHOOTING}"; exit 1;
   }
