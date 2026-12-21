@@ -553,6 +553,7 @@ fn per_jar_key_list_is_exhaustive() {
             DataKey::MaxTip(jar_id.clone()),
             DataKey::DefaultTokenOnly(jar_id.clone()),
             DataKey::PendingRemoval(jar_id.clone()),
+            DataKey::PendingRecovery(jar_id.clone()),
             DataKey::JarUid(jar_id.clone()),
         ],
     );
@@ -570,6 +571,7 @@ fn per_jar_key_list_is_exhaustive() {
             | DataKey::MaxTip(_)
             | DataKey::DefaultTokenOnly(_)
             | DataKey::PendingRemoval(_)
+            | DataKey::PendingRecovery(_)
             | DataKey::JarUid(_) => true,
             DataKey::Admin
             | DataKey::Token

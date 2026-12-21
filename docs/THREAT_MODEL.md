@@ -31,7 +31,7 @@ caller was authorized; it should use the transaction result and current state.
 | --- | --- |
 | Unauthorized caller changes a jar | Owner and recipient authorizations are required by the relevant entry point. |
 | Compromised owner cuts a collaborator's locked share | Locked split changes require affected recipients; unreachable recipients use the delayed removal flow. |
-| Lost owner key strands a jar | The admin can call admin_recover_jar; this is an explicit trusted-admin recovery path and emits jar_recov. |
+| Lost owner key strands a jar | The admin announces recovery with `request_jar_recovery`; after a 120 960-ledger delay the current owner can cancel with `cancel_jar_recovery`, or the admin completes it with `execute_jar_recovery`, which fails if ownership changed in between and emits `recov_req`, `recov_can` or `jar_recov`. |
 | Invalid or oversized tip | Amount, message, recipient-count, split, batch, and configured min/max checks run before settlement. |
 | Recipient cannot receive a share | The share is stored under Held(recipient, token) for later withdrawal; other recipients can still be paid. |
 | Admin key is compromised | transfer_admin requires the proposed administrator's authorization. Operators should isolate and rotate the admin key. |
@@ -42,7 +42,8 @@ caller was authorized; it should use the transaction result and current state.
 ## Operational assumptions
 
 Keep the admin identity offline or in a narrowly controlled signer, require
-review for upgrades and allowlist changes, monitor jar_recov, upgrade, adm_xfer,
-pause, and token-policy events, and verify network and contract id before
-running scripts. admin_recover_jar is a deliberate admin trust decision, not a
-permissionless or owner-recovery mechanism.
+review for upgrades and allowlist changes, monitor recov_req, recov_can,
+jar_recov, upgrade, adm_xfer, pause, and token-policy events, and verify network
+and contract id before running scripts. Delayed admin jar recovery is a
+deliberate admin trust decision with an owner veto window, not a permissionless
+or owner-recovery mechanism.

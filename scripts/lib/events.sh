@@ -3,7 +3,7 @@
 # The contract event topics accepted by scripts/events.sh.
 JAR_EVENTS=(
   jar_crtd splits jar_xfer jar_rnm min_tip tip
-  lock rm_req rm_cancel jar_pause jar_recov jar_del
+  lock rm_req rm_cancel recov_req recov_can jar_pause jar_recov jar_del
   withdraw wd_to recr_add recr_del recr_upd max_tip fee_held
 )
 ADMIN_EVENTS=(
