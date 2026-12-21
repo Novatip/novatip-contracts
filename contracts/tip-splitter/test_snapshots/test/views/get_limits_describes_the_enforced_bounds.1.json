@@ -1459,7 +1459,7 @@
                 {
                   "i128": {
                     "hi": 0,
-                    "lo": 11
+                    "lo": 9
                   }
                 }
               ]
@@ -1778,80 +1778,6 @@
                           "val": "void"
                         }
                       ]
-                    },
-                    {
-                      "map": [
-                        {
-                          "key": {
-                            "symbol": "amount"
-                          },
-                          "val": {
-                            "i128": {
-                              "hi": 0,
-                              "lo": 1
-                            }
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "jar_id"
-                          },
-                          "val": {
-                            "string": "@batch"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "message"
-                          },
-                          "val": {
-                            "string": "t"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "reference"
-                          },
-                          "val": "void"
-                        }
-                      ]
-                    },
-                    {
-                      "map": [
-                        {
-                          "key": {
-                            "symbol": "amount"
-                          },
-                          "val": {
-                            "i128": {
-                              "hi": 0,
-                              "lo": 1
-                            }
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "jar_id"
-                          },
-                          "val": {
-                            "string": "@batch"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "message"
-                          },
-                          "val": {
-                            "string": "t"
-                          }
-                        },
-                        {
-                          "key": {
-                            "symbol": "reference"
-                          },
-                          "val": "void"
-                        }
-                      ]
                     }
                   ]
                 },
@@ -1860,52 +1786,6 @@
             }
           },
           "sub_invocations": [
-            {
-              "function": {
-                "contract_fn": {
-                  "contract_address": "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL",
-                  "function_name": "transfer",
-                  "args": [
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
-                    },
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABXEX7"
-                    },
-                    {
-                      "i128": {
-                        "hi": 0,
-                        "lo": 1
-                      }
-                    }
-                  ]
-                }
-              },
-              "sub_invocations": []
-            },
-            {
-              "function": {
-                "contract_fn": {
-                  "contract_address": "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL",
-                  "function_name": "transfer",
-                  "args": [
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
-                    },
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABXEX7"
-                    },
-                    {
-                      "i128": {
-                        "hi": 0,
-                        "lo": 1
-                      }
-                    }
-                  ]
-                }
-              },
-              "sub_invocations": []
-            },
             {
               "function": {
                 "contract_fn": {
@@ -3476,7 +3356,7 @@
                         "symbol": "tip_count"
                       },
                       "val": {
-                        "u64": 10
+                        "u64": 8
                       }
                     },
                     {
@@ -3486,7 +3366,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 10
+                          "lo": 8
                         }
                       }
                     }
@@ -3695,7 +3575,7 @@
                         "symbol": "tip_count"
                       },
                       "val": {
-                        "u64": 10
+                        "u64": 8
                       }
                     },
                     {
@@ -3705,7 +3585,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 10
+                          "lo": 8
                         }
                       }
                     }
@@ -3808,7 +3688,7 @@
                           ]
                         },
                         "val": {
-                          "u64": 11
+                          "u64": 9
                         }
                       },
                       {
@@ -5575,7 +5455,7 @@
                       "val": {
                         "i128": {
                           "hi": 0,
-                          "lo": 10
+                          "lo": 8
                         }
                       }
                     },
