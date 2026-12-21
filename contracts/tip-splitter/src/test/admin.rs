@@ -621,7 +621,6 @@ fn version_matches_the_interface_constant() {
     assert_eq!(
         client.version(),
         18,
-        17,
         "the published version is part of the public interface; bump \
          INTERFACE_VERSION when the shape changes, do not edit this test \
          to match a silent change"
@@ -668,6 +667,44 @@ fn allow_token_rejects_non_token_addresses() {
         Err(Ok(Error::InvalidToken.into()))
     );
     assert!(!client.is_token_allowed(&arbitrary));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #49)")]
+fn constructor_rejects_account_token() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let account = Address::generate(&env);
+    env.register(TipSplitter, (admin, account));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #49)")]
+fn constructor_rejects_admin_as_token() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    env.register(TipSplitter, (admin.clone(), admin));
+}
+
+#[test]
+fn allow_token_rejects_contract_without_decimals() {
+    let s = setup();
+    let client = TipSplitterClient::new(&s.env, &s.contract);
+    let non_token = s.env.register(TipSplitter, (s.admin.clone(), s.token.clone()));
+    let before = client.get_allowed_tokens();
+    assert_eq!(client.try_allow_token(&non_token), Err(Ok(Error::InvalidToken.into())));
+    assert_eq!(client.get_allowed_tokens(), before);
+    assert!(!client.is_token_allowed(&non_token));
+}
+
+#[test]
+fn allow_token_rejects_splitter_itself() {
+    let s = setup();
+    let client = TipSplitterClient::new(&s.env, &s.contract);
+    let before = client.get_allowed_tokens();
+    assert_eq!(client.try_allow_token(&s.contract), Err(Ok(Error::InvalidToken.into())));
+    assert_eq!(client.get_allowed_tokens(), before);
+    assert!(!client.is_token_allowed(&s.contract));
 }
 
 /// Only the admin may move the list — a jar owner who could add assets would

@@ -22,6 +22,11 @@
 //! `cargo test` passes from a clean checkout without a built wasm. In
 //! production both contracts are deployed and the client calls the real
 //! `splitter` address stored at construction.
+//!
+//! This example forwards only the splitter's default token: `forward_tip`
+//! fetches `get_token()` for its transfer authorizations and invokes `tip`.
+//! It has no token parameter and cannot forward an allowlisted alternate
+//! token through `tip_in_token`.
 
 #![cfg_attr(not(test), no_std)]
 

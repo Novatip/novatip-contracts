@@ -729,7 +729,7 @@ fn get_limits_matches_contract_constants() {
     assert_eq!(limits.max_fee_bps, MAX_FEE_BPS);
     assert_eq!(limits.max_allowed_tokens, MAX_ALLOWED_TOKENS);
     assert_eq!(
-        limits.recipient_removal_delay_ledgers,
+        limits.recipient_remove_delay_ledgers,
         RECIPIENT_REMOVAL_DELAY_LEDGERS
     );
     assert_eq!(limits.reference_len, REFERENCE_LEN as u32);
@@ -744,7 +744,7 @@ fn get_limits_matches_contract_constants() {
             min_jar_id_len: 4,
             max_fee_bps: 500,
             max_allowed_tokens: 10,
-            recipient_removal_delay_ledgers: 120_960,
+            recipient_remove_delay_ledgers: 120_960,
             reference_len: 32,
         },
         "the published limits are part of the public interface; changing one \

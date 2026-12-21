@@ -388,9 +388,25 @@ fn alternate_token_fee_for_recipient_without_trustline_is_held() {
         &String::from_str(env, "alternate fee"),
     );
 
+    let held_events = events_for(env, &s.contract, symbol_short!("fee_held"));
+    assert_eq!(held_events.len(), 1);
+    let held: FeeHeldEvent = TryFromVal::try_from_val(env, &held_events[0].1).unwrap();
+    assert_eq!(held.payee, fee_recipient);
+    assert_eq!(held.token, other);
+    assert_eq!(held.amount, 5);
+
     assert_eq!(other_token.balance(&recipient), 495);
     assert_eq!(other_token.balance(&tipper), 500);
     assert_eq!(client.get_held(&fee_recipient, &other), 5);
+    assert_eq!(other_token.balance(&fee_recipient), 0);
+    assert_eq!(other_token.balance(&s.contract), 5);
+    assert_eq!(495 + client.get_held(&fee_recipient, &other), 500);
+
+    other_token.unblock();
+    client.withdraw_held(&fee_recipient, &other);
+    assert_eq!(other_token.balance(&fee_recipient), 5);
+    assert_eq!(other_token.balance(&s.contract), 0);
+    assert_eq!(client.get_held(&fee_recipient, &other), 0);
 }
 
 #[test]

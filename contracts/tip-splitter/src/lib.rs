@@ -179,7 +179,6 @@ impl Lifetime {
 /// This is a per-contract number for client feature detection. It complements
 /// the per-event schema version proposed in #83 rather than replacing it.
 const INTERFACE_VERSION: u32 = 18;
-const INTERFACE_VERSION: u32 = 17;
 
 /// Storage schema this build expects. Bump it together with a new step in
 /// `migrate` whenever stored state needs transforming after an upgrade (#325).
@@ -259,7 +258,7 @@ pub struct Limits {
     pub min_jar_id_len: u32,
     pub max_fee_bps: u32,
     pub max_allowed_tokens: u32,
-    pub recipient_removal_delay_ledgers: u32,
+    pub recipient_remove_delay_ledgers: u32,
     pub reference_len: u32,
 }
 
@@ -3276,7 +3275,7 @@ impl TipSplitter {
             min_jar_id_len: MIN_JAR_SLUG_LEN + 1,
             max_fee_bps: MAX_FEE_BPS,
             max_allowed_tokens: MAX_ALLOWED_TOKENS,
-            recipient_removal_delay_ledgers: RECIPIENT_REMOVAL_DELAY_LEDGERS,
+            recipient_remove_delay_ledgers: RECIPIENT_REMOVAL_DELAY_LEDGERS,
             reference_len: REFERENCE_LEN as u32,
         }
     }
