@@ -159,3 +159,91 @@ fn wasm_auth_failure_not_owner() {
     }]);
     assert!(client.try_update_splits(&jar_id, &splits).is_err());
 }
+
+#[test]
+fn wasm_new_jar_and_migration_entry_points() {
+    let s = WasmSetup::new();
+    let env = &s.env;
+    let client = s.client();
+    let owner = Address::generate(env);
+    let alice = Address::generate(env);
+    let bob = Address::generate(env);
+    let jar_id = String::from_str(env, "@wasmnew");
+    client.create_jar(
+        &owner,
+        &jar_id,
+        &Vec::from_array(
+            env,
+            [wasm::Split {
+                to: alice.clone(),
+                bps: 10_000,
+            }],
+        ),
+    );
+
+    let info = client.get_jar_info(&jar_id);
+    assert_eq!(info.owner, owner);
+    assert_eq!(info.splits.get(0).unwrap().to, alice.clone());
+    assert_eq!(info.tip_count, 0);
+
+    client.change_recipient(&jar_id, &alice, &bob);
+    assert_eq!(
+        client.get_jar_info(&jar_id).splits.get(0).unwrap().to,
+        bob.clone()
+    );
+
+    assert_contract_error(
+        &client.try_withdraw_held_to(&bob, &s.token, &alice),
+        wasm::Error::NothingHeld,
+    );
+
+    client.migrate();
+    let events = env.events().all();
+    let migration = events
+        .iter()
+        .find(|e| e.0 == s.contract && e.1 == vec![env, symbol_short!("migrate").into_val(env)]);
+    let event: wasm::MigratedEvent =
+        TryFromVal::try_from_val(env, &migration.expect("migration event").2).unwrap();
+    assert_eq!(event.admin, s.admin);
+    assert_eq!(event.from_version, 0);
+    assert_eq!(event.to_version, 1);
+}
+
+#[test]
+fn wasm_tip_many_with_token() {
+    let s = WasmSetup::new();
+    let env = &s.env;
+    let client = s.client();
+    let other = env
+        .register_stellar_asset_contract_v2(Address::generate(env))
+        .address();
+    let recipient = Address::generate(env);
+    let tipper = Address::generate(env);
+    let jar_id = String::from_str(env, "@wasmbatch");
+    token::StellarAssetClient::new(env, &other).mint(&tipper, &500);
+    client.create_jar(
+        &Address::generate(env),
+        &jar_id,
+        &Vec::from_array(
+            env,
+            [wasm::Split {
+                to: recipient.clone(),
+                bps: 10_000,
+            }],
+        ),
+    );
+    client.allow_token(&other);
+    let tips = vec![
+        env,
+        wasm::TipRequest {
+            jar_id: jar_id.clone(),
+            amount: 500,
+            message: String::from_str(env, "wasm batch"),
+            reference: None,
+        },
+    ];
+    let sequences = client.tip_many(&tipper, &tips, &Some(other.clone()));
+    assert_eq!(sequences.len(), 1);
+    assert_eq!(client.get_jar_info(&jar_id).tip_count, 1);
+    assert_eq!(token::Client::new(env, &other).balance(&recipient), 500);
+}
