@@ -30,6 +30,7 @@ set -euo pipefail
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib/env.sh"
 . "${NOVATIP_ROOT}/scripts/lib/cli.sh"
+. "${NOVATIP_ROOT}/scripts/lib/contract-errors.sh"
 
 require_env NETWORK SOURCE
 require_contract_id
@@ -228,7 +229,7 @@ collect_schedule() {
   echo "==> Schedule ${ID}: next_due_ledger=${next_due}, period_ledgers=${period}"
 
   if ! out=$(invoke collect_recurring --id "${ID}" 2>&1); then
-    printf '%s\n' "${out}" >&2
+    contract_error_hint "${out}" >&2
     if printf '%s\n' "${out}" | grep -q 'NotDue'; then
       ledger_now=$(latest_ledger || true)
       if [ -n "${ledger_now}" ] && [ "${ledger_now}" != "null" ]; then

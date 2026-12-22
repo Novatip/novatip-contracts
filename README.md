@@ -67,6 +67,7 @@ set -a; source .env; set +a
 ./scripts/recurring.sh       # create, show, cancel or collect recurring tips
 ./scripts/holders.sh         # list recipients with non-zero held balances
 ./scripts/jar-info.sh        # inspect a jar and its held recipient balances
+./scripts/keeper.sh          # collect every due recurring tip (cron-safe)
 ./scripts/upgrade.sh         # upload a wasm and upgrade the deployed contract
 ./scripts/migrate.sh         # run the post-upgrade storage migration
 ./scripts/recover-jar.sh     # reassign a jar after its owner key is lost
@@ -107,6 +108,7 @@ set -a; source .env; set +a
 | `recurring.sh` | `NETWORK`, `SOURCE`, and a subcommand: `create` (`SLUG`, `AMOUNT`, `PERIOD_LEDGERS`), `show` / `cancel` / `collect` (`ID`) | `create` prints the token `approve` command with the tip splitter as spender and an expiration ledger; `collect` explains `NotDue` with the schedule's next due ledger; every call validates input locally and reads the result back |
 | `holders.sh` | `NETWORK`, `SOURCE`, and optionally `START_LEDGER`, `END_LEDGER`, `WINDOW`, `PAGE_SIZE` | Pages the event window, finds recipients in held-tip and `fee_held` events, and reports non-zero held balances for every allowed token |
 | `tip-many.sh` | `NETWORK`, `SOURCE`, and `TIPS` or `BATCH_FILE` | Accepts the existing JSON batch or CSV rows `slug,amount,message,reference`; validates every CSV row and the deployed `max_batch_tips` before sending anything |
+| `keeper.sh` | `NETWORK`, `SOURCE`, and `CONTRACT_ID` (or `.contract-id.<NETWORK>`) | Cron-safe scan of `recr_add` events, excluding `recr_del`, and collection of every due schedule. `NotDue`, `JarPaused`, and `JarChanged` are logged per schedule and do not stop the run |
 | `upgrade.sh` | `NETWORK`, `SOURCE` (the contract admin), and optionally `WASM`, `CONFIRM_MAINNET=1` | Builds this checkout or takes `WASM`, uploads it, checks the returned hash, requires a typed confirmation on mainnet, calls `upgrade`, verifies the deployed wasm hash, and prints `version()` before and after |
 | `withdraw-held.sh` | `NETWORK`, `SOURCE` (the recipient), `RECIPIENT`, and optionally `TOKEN`, `TO`, or legacy `USDC_TOKEN` | Without `TOKEN`, lists non-zero held balances for every allowed token. With `TO`, uses `withdraw_held_to` for the default token and reads the balance back |
 | `recover-jar.sh` | `NETWORK`, `SOURCE`, `SLUG`, `ACTION=request|cancel|execute|status`, `NEW_OWNER` for request | Manages the delayed admin jar-recovery flow (#371): `request` (admin) announces and prints `recov_req`, `cancel` lets the current owner or admin withdraw it, `execute` (admin) refuses early and completes after the delay, and `status` shows owner, new owner, ready ledger and remaining ledgers. Blocks mainnet without `CONFIRM_MAINNET=1`. |
