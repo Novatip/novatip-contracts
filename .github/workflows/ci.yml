@@ -12,13 +12,24 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  action-pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Check pinned third-party actions
+        run: ./scripts/check-action-pins.sh
+      - name: Check generated contract error map
+        run: |
+          ./scripts/generate-error-map.sh
+          git diff --exit-code -- scripts/lib/error-map.json
+
   # Lint the shell scripts under scripts/ with shellcheck (#125). These are
   # the deploy/bootstrap entry points — a quoting mistake or unset-variable
   # bug here reaches main unnoticed and is found by whoever deploys next.
   shellcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
@@ -38,7 +49,7 @@ jobs:
     env:
       STELLAR_VERSION: 27.1.0
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Install pinned Stellar CLI
         run: |
@@ -67,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Show toolchain
         run: rustup show
@@ -106,7 +117,7 @@ jobs:
   msrv-sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: rust-toolchain vs workspace rust-version (#133)
         run: ./scripts/check-msrv.sh
 
@@ -117,13 +128,13 @@ jobs:
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Show toolchain
         run: rustup show
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-deny
 
@@ -138,7 +149,7 @@ jobs:
     env:
       STELLAR_VERSION: 27.1.0
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       # rustup reads rust-toolchain.toml and installs the pinned channel,
       # rustfmt, clippy, and wasm32v1-none automatically.
@@ -155,7 +166,7 @@ jobs:
           stellar --version
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache@2c8a9bd7457de244a408f35966fab2fb45fda9c8 # v6.0.0
         with:
           path: |
             ~/.cargo/registry
@@ -189,7 +200,7 @@ jobs:
       # from its own checkout so the delta is measured, not estimated from a cache.
       - name: Check out the base for the size comparison
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
