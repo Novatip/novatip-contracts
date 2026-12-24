@@ -273,7 +273,7 @@ below no longer matches the contract — a function or error variant missing
 from either table, listed there although the contract does not have it, or
 documented with a different error number.
 
-### Tipping many jars at once (84)
+### Tipping many jars at once
 
 A tipper who supports several creators pays for it per creator: one transaction,
 one wallet approval and one network fee each. For micro-tips, where the point is
