@@ -49,6 +49,27 @@ Notes on the table:
 - `max_tip`, `tip_hook`, `reg_set`, `fee_set` and `recr_upd` are emitted by the
   current build but were not in the earlier list of event names.
 
+### Configuration and lifecycle payloads
+
+- **`max_tip`** — topics `(sym, jar_id)`; data `MaxTipEvent { version, amount }`.
+  Published by `set_max_tip_amount`; `amount` is the new per-jar ceiling, or
+  `None` when the ceiling is cleared.
+- **`fee_rcpt`** — topics `(sym)`; data `FeeRecipientEvent { version, admin,
+  recipient }`. Published by `set_fee_recipient`; `recipient` is the configured
+  payee, or `None` when fees are sent to the admin.
+- **`fee_held`** — topics `(sym, jar_id)`; data `FeeHeldEvent { version, payee,
+  token, amount }`. Published when the configured fee payee cannot receive the
+  fee and the amount is escrowed for later withdrawal.
+- **`wd_to`** — topics `(sym, recipient)`; data `HeldWithdrawnToEvent { version,
+  amount, token, to }`. Published by `withdraw_held_to` after held funds are
+  paid to the destination address.
+- **`recr_upd`** — topics `(sym, supporter)`; data `RecurringUpdatedEvent {
+  version, id, amount, message }`. Published by `update_recurring` after the
+  schedule's amount or message changes.
+- **`migrate`** — topics `(sym)`; data `MigratedEvent { version, admin,
+  from_version, to_version }`. Published after a successful one-time interface
+  migration.
+
 ### Building a filter for `tip`
 
 A `tip` publishes two topics: the symbol `tip`, then the jar id as a `String`.
